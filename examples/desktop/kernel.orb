@@ -1,0 +1,386 @@
+module nova_os
+
+import console
+import disk
+import fb
+import fmt
+import fs
+import gc
+import input
+import kthread
+import mem
+import pci
+import rtc
+import sched
+import serial
+import smp
+import str
+import time
+import vmm
+
+fn pad2(v: u64): string {
+    if v < 10 {
+        return "0" + fmt.u64(v)
+    }
+    return fmt.u64(v)
+}
+
+fn format_date(): string {
+    return fmt.u64(rtc.year()) + "-" + pad2(rtc.month()) + "-" + pad2(rtc.day()) +
+        " " + pad2(rtc.hour()) + ":" + pad2(rtc.minute()) + ":" + pad2(rtc.second()) + " UTC"
+}
+
+fn draw_chrome(): void {
+    let w = fb.width() as u32
+    let h = fb.height() as u32
+    let bar_bg = fb.rgb(15, 23, 42)
+    let accent = fb.rgb(56, 189, 248)
+    let emerald = fb.rgb(74, 222, 128)
+    let slate = fb.rgb(30, 41, 59)
+
+    // Top accent rule & header bar
+    fb.fill_rect(0, 0, w, 3, accent)
+    fb.fill_rect(0, 3, w, 26, bar_bg)
+    // Bottom subtle rule
+    if h > 6 {
+        fb.fill_rect(0, h - 4, w, 4, slate)
+    }
+    // Small colored corner emblem
+    fb.fill_rect(w - 64, 11, 10, 10, accent)
+    fb.fill_rect(w - 48, 11, 10, 10, emerald)
+    fb.fill_rect(w - 32, 11, 10, 10, fb.rgb(250, 204, 21))
+}
+
+fn draw_bar(x: u32, y: u32, w: u32, h: u32, used: u64, total: u64, color: u32): void {
+    let track = fb.rgb(30, 41, 59)
+    fb.fill_rect(x, y, w, h, track)
+    if total == 0 {
+        return
+    }
+    var fill = (used * (w as u64)) / total
+    if fill > (w as u64) {
+        fill = w as u64
+    }
+    if fill < 4 && used > 0 {
+        fill = 4
+    }
+    fb.fill_rect(x, y, fill as u32, h, color)
+}
+
+fn show_banner(): void {
+    let bg = fb.rgb(0, 0, 0)
+    let bar_bg = fb.rgb(15, 23, 42)
+    let fg = fb.rgb(229, 229, 229)
+    let accent = fb.rgb(56, 189, 248)
+    let ok = fb.rgb(74, 222, 128)
+    let dim = fb.rgb(148, 163, 184)
+
+    console.clear()
+    draw_chrome()
+
+    console.set_color(accent, bar_bg)
+    console.println(" NovaOS 1.0  |  Powered by Orbis Toolkit (QBE + Limine + Pure-Orbis Drivers)")
+    console.set_color(fg, bg)
+    console.println("")
+
+    console.set_color(accent, bg)
+    console.println("    _   __                  ____  _____")
+    console.println("   / | / /___ _   ______ _ / __ \\/ ___/")
+    console.println("  /  |/ / __ \\ | / / __ `// / / /\\__ \\ ")
+    console.println(" / /|  / /_/ / |/ / /_/ // /_/ /___/ / ")
+    console.println("/_/ |_/\\____/|___/\\__,_/ \\____//____/  ")
+    console.println("")
+
+    console.set_color(ok, bg)
+    console.print("  [OK] ")
+    console.set_color(fg, bg)
+    console.println("SMP: {smp.online_count()}/{smp.cpu_count()} CPU cores online")
+
+    console.set_color(ok, bg)
+    console.print("  [OK] ")
+    console.set_color(fg, bg)
+    console.println("VMM: {vmm.levels()}-level paging + isolated per-process CR3")
+
+    console.set_color(ok, bg)
+    console.print("  [OK] ")
+    console.set_color(fg, bg)
+    console.println("Pure-Orbis drivers: RTC, PCI ({pci.count()} devs), ATA PIO, ELF64, RamFS")
+
+    console.set_color(ok, bg)
+    console.print("  [OK] ")
+    console.set_color(fg, bg)
+    console.println("Memory: {fmt.size_mib(mem.total_bytes())} RAM | Auto GC ({gc.collections()} cycles)")
+
+    console.set_color(dim, bg)
+    console.println("")
+    console.println("  UTC: {format_date()}  |  Display: {fb.width()}x{fb.height()}")
+    console.println("  Type 'help' or 'info' to explore.")
+    console.set_color(fg, bg)
+    console.println("")
+}
+
+fn show_info(): void {
+    let bg = fb.rgb(0, 0, 0)
+    let fg = fb.rgb(229, 229, 229)
+    let accent = fb.rgb(56, 189, 248)
+    let dim = fb.rgb(148, 163, 184)
+
+    console.set_color(accent, bg)
+    console.println("  +--- NovaOS System Summary ----------------------+")
+    console.set_color(fg, bg)
+    console.println("  | OS       : NovaOS 1.0 (x86_64 higher-half)     |")
+    console.println("  | Language : Orbis (.orb -> QBE IR -> ELF64)     |")
+    console.println("  | CPUs     : {smp.online_count()}/{smp.cpu_count()} online (BSP LAPIC {smp.bsp_id()})       |")
+    console.println("  | RAM      : {fmt.size_mib(mem.free_bytes())} free / {fmt.size_mib(mem.total_bytes())} total   |")
+    console.println("  | Paging   : {vmm.levels()}-level (CR3 {fmt.hex64(vmm.cr3())}) |")
+    console.println("  | Display  : {fb.width()}x{fb.height()} 32bpp RGB                  |")
+    console.println("  | PCI      : {pci.count()} devices on bus 0                  |")
+    console.println("  | Uptime   : {time.uptime_ms()} ms                                |")
+    console.println("  | Clock    : {format_date()}             |")
+    console.set_color(accent, bg)
+    console.println("  +------------------------------------------------+")
+    console.set_color(dim, bg)
+    if disk.present() {
+        console.println("  Disk: ATA PIO {disk.size_mib()} MiB ({disk.sector_count()} sectors)")
+    } else {
+        console.println("  Disk: no primary ATA drive attached")
+    }
+    console.set_color(fg, bg)
+}
+
+fn show_sysmon(): void {
+    let bg = fb.rgb(0, 0, 0)
+    let fg = fb.rgb(229, 229, 229)
+    let accent = fb.rgb(56, 189, 248)
+    let emerald = fb.rgb(74, 222, 128)
+    let amber = fb.rgb(250, 204, 21)
+
+    console.clear()
+    draw_chrome()
+    console.set_color(accent, fb.rgb(15, 23, 42))
+    console.println(" NovaOS System Monitor  |  {format_date()}  |  Uptime {time.uptime_ms()} ms")
+    console.set_color(fg, bg)
+    console.println("")
+
+    let ram_used = mem.used_bytes()
+    let ram_total = mem.total_bytes()
+    console.println("  Physical RAM : {fmt.size_kib(ram_used)} / {fmt.size_mib(ram_total)}")
+    draw_bar(24, 68, 320, 12, ram_used, ram_total, emerald)
+    console.println("")
+
+    let gc_live = gc.live_bytes()
+    let gc_heap = gc.heap_bytes()
+    console.println("  GC Heap      : {gc_live} B live / {fmt.size_kib(gc_heap)} ({gc.collections()} collections)")
+    draw_bar(24, 100, 320, 12, gc_live, gc_heap, accent)
+    console.println("")
+
+    console.set_color(amber, bg)
+    console.println("  Kernel Threads ({sched.task_count()} active, {sched.switches()} context switches):")
+    console.set_color(fg, bg)
+    var slot: u64 = 0
+    while slot < kthread.max_slots() {
+        let st = kthread.state_at(slot)
+        if st != "free" {
+            console.println("    [{kthread.id_at(slot)}] {kthread.name_at(slot)}  ({st})")
+        }
+        slot += 1
+    }
+    console.println("")
+
+    console.set_color(accent, bg)
+    console.println("  SMP Cores ({smp.online_count()}/{smp.cpu_count()}):")
+    console.set_color(fg, bg)
+    var ci: u64 = 0
+    while ci < smp.cpu_count() {
+        console.println("    CPU {ci}: LAPIC ID {smp.lapic_id(ci)}")
+        ci += 1
+    }
+    console.println("")
+}
+
+fn show_gfx_demo(): void {
+    let w = fb.width() as u32
+    let h = fb.height() as u32
+    let bg = fb.rgb(10, 14, 26)
+    fb.fill_rect(0, 0, w, h, bg)
+
+    // Stylized geometric color grid showcase
+    let block: u32 = 48
+    var y: u32 = 64
+    var row: u32 = 0
+    while y + block < h - 64 {
+        var x: u32 = 48
+        var col: u32 = 0
+        while x + block < w - 48 {
+            let r = (col * 28 + row * 12) % 255
+            let g = (row * 32 + 40) % 255
+            let b = ((255 as u32) - ((col * 18) % (255 as u32))) % (255 as u32)
+            fb.fill_rect(x, y, block - 6, block - 6, fb.rgb(r, g, b))
+            x += block
+            col += 1
+        }
+        y += block
+        row += 1
+    }
+
+    draw_chrome()
+    console.set_color(fb.rgb(255, 255, 255), fb.rgb(15, 23, 42))
+    console.println(" NovaOS Framebuffer Showcase  |  Press Enter to return to shell")
+    console.set_color(fb.rgb(229, 229, 229), bg)
+    let _ = input.read_line()
+    show_banner()
+}
+
+fn show_help(): void {
+    let bg = fb.rgb(0, 0, 0)
+    let accent = fb.rgb(56, 189, 248)
+    let dim = fb.rgb(148, 163, 184)
+    let fg = fb.rgb(229, 229, 229)
+
+    console.set_color(accent, bg)
+    console.print("  info     ")
+    console.set_color(dim, bg)
+    console.println("neofetch-style system summary")
+    console.set_color(accent, bg)
+    console.print("  sysmon   ")
+    console.set_color(dim, bg)
+    console.println("RAM/GC bars, kthreads, and SMP cores")
+    console.set_color(accent, bg)
+    console.print("  gfx      ")
+    console.set_color(dim, bg)
+    console.println("framebuffer RGB showcase")
+    console.set_color(accent, bg)
+    console.print("  lspci    ")
+    console.set_color(dim, bg)
+    console.println("list discovered PCI devices")
+    console.set_color(accent, bg)
+    console.print("  date     ")
+    console.set_color(dim, bg)
+    console.println("show UTC clock (pure-Orbis RTC)")
+    console.set_color(accent, bg)
+    console.print("  ls/touch/write/cat/rm  ")
+    console.set_color(dim, bg)
+    console.println("pure-Orbis RamFS file commands")
+    console.set_color(accent, bg)
+    console.print("  clear    ")
+    console.set_color(dim, bg)
+    console.println("redraw desktop banner")
+    console.set_color(accent, bg)
+    console.print("  halt     ")
+    console.set_color(dim, bg)
+    console.println("halt CPU cleanly")
+    console.set_color(fg, bg)
+}
+
+fn list_pci(): void {
+    let n = pci.count()
+    var i: u64 = 0
+    while i < n {
+        console.println("  {pci.bus(i)}:{pci.slot(i)}.{pci.func(i)}  {fmt.hex16(pci.vendor(i))}:{fmt.hex16(pci.device(i))}  {pci.class_name(i)}")
+        i += 1
+    }
+}
+
+fn list_files(rfs: RamFS): void {
+    let n = rfs.count()
+    if n == 0 {
+        console.println("  (empty)")
+        return
+    }
+    var i: u64 = 0
+    while i < n {
+        console.println("  {rfs.name_at(i)}  ({rfs.size_at(i)} B)")
+        i += 1
+    }
+}
+
+fn handle_write(rfs: RamFS, rest: string): void {
+    let total = str.len(rest)
+    var sp: u64 = 0
+    while sp < total && str.char_at(rest, sp) != 32 {
+        sp += 1
+    }
+    if sp == 0 || sp >= total {
+        console.println("Usage: write <name> <text>")
+        return
+    }
+    let name = str.substr(rest, 0, sp)
+    let content = str.substr(rest, sp + 1, total - sp - 1)
+    rfs.write(name, content)
+    console.println("Saved {name} ({str.len(content)} B)")
+}
+
+@entry
+fn kmain(): void {
+    let bg = fb.rgb(0, 0, 0)
+    let fg = fb.rgb(229, 229, 229)
+    let accent = fb.rgb(56, 189, 248)
+    let emerald = fb.rgb(74, 222, 128)
+    let warn = fb.rgb(250, 204, 21)
+
+    console.init()
+    sched.set_preempt(true)
+
+    let rfs = fs.new_ramfs()
+    rfs.write("about.txt", "NovaOS 1.0 - written entirely in Orbis (.orb).\nUses pure-Orbis RTC, PCI, ATA PIO, ELF64, and RamFS.")
+    rfs.write("notes.txt", "Try running: info, sysmon, gfx, lspci, cat about.txt")
+
+    show_banner()
+    serial.writeln("NOVAOS BOOT OK")
+
+    while true {
+        console.set_color(emerald, bg)
+        console.print("nova")
+        console.set_color(accent, bg)
+        console.print("> ")
+        console.set_color(fg, bg)
+
+        let cmd = input.read_line()
+        match cmd {
+            "" => {}
+            "help" => { show_help() }
+            "info" => { show_info() }
+            "sysmon" => { show_sysmon() }
+            "gfx" => { show_gfx_demo() }
+            "lspci" => { list_pci() }
+            "date" => { console.println(format_date()) }
+            "ls" => { list_files(rfs) }
+            "clear" => { show_banner() }
+            "halt" => {
+                console.set_color(warn, bg)
+                console.println("Shutting down NovaOS...")
+                serial.writeln("NOVAOS HALT")
+                return
+            }
+            _ => {
+                if str.starts_with(cmd, "echo ") {
+                    console.println(str.substr(cmd, 5, str.len(cmd) - 5))
+                } else if str.starts_with(cmd, "touch ") {
+                    let name = str.substr(cmd, 6, str.len(cmd) - 6)
+                    rfs.touch(name)
+                    console.println("Created {name}")
+                } else if str.starts_with(cmd, "write ") {
+                    handle_write(rfs, str.substr(cmd, 6, str.len(cmd) - 6))
+                } else if str.starts_with(cmd, "cat ") {
+                    let name = str.substr(cmd, 4, str.len(cmd) - 4)
+                    if rfs.exists(name) {
+                        console.println(rfs.read(name))
+                    } else {
+                        console.println("File not found: {name}")
+                    }
+                } else if str.starts_with(cmd, "rm ") {
+                    let name = str.substr(cmd, 3, str.len(cmd) - 3)
+                    if rfs.remove(name) {
+                        console.println("Removed {name}")
+                    } else {
+                        console.println("File not found: {name}")
+                    }
+                } else {
+                    console.set_color(warn, bg)
+                    console.println("Unknown command: {cmd}")
+                    console.set_color(fg, bg)
+                }
+            }
+        }
+    }
+}
