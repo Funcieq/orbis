@@ -22,7 +22,7 @@ RUNTIME_CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-fno-PIC -mno-80387 -mno-mmx -mno-sse -mno-sse2 -mno-red-zone \
 	-mcmodel=kernel -Iruntime
 
-RUNTIME_SRCS := runtime/boot.c runtime/io.c runtime/fb.c runtime/console.c runtime/keyboard.c runtime/interrupts.c runtime/gc.c
+RUNTIME_SRCS := runtime/boot.c runtime/io.c runtime/fb.c runtime/console.c runtime/keyboard.c runtime/interrupts.c runtime/pmm.c runtime/gc.c
 RUNTIME_ASMS := runtime/isr_stubs.s
 RUNTIME_OBJS := $(patsubst runtime/%.c,build/rt_%.o,$(RUNTIME_SRCS)) \
 	$(patsubst runtime/%.s,build/rt_%.o,$(RUNTIME_ASMS))
@@ -42,7 +42,7 @@ $(ORBISC): build $(shell find cmd internal -name '*.go' 2>/dev/null)
 
 orbisc: $(ORBISC)
 
-build/rt_%.o: runtime/%.c runtime/gc.h runtime/io.h runtime/fb.h runtime/console.h runtime/keyboard.h runtime/interrupts.h runtime/limine.h | build
+build/rt_%.o: runtime/%.c runtime/gc.h runtime/io.h runtime/fb.h runtime/console.h runtime/keyboard.h runtime/interrupts.h runtime/pmm.h runtime/limine.h | build
 	$(CC) $(RUNTIME_CFLAGS) -c $< -o $@
 
 build/rt_%.o: runtime/%.s | build

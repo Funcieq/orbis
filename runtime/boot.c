@@ -5,6 +5,7 @@
 #include "interrupts.h"
 #include "io.h"
 #include "limine.h"
+#include "pmm.h"
 
 __attribute__((used, section(".limine_requests")))
 static volatile LIMINE_BASE_REVISION(3);
@@ -12,6 +13,20 @@ static volatile LIMINE_BASE_REVISION(3);
 __attribute__((used, section(".limine_requests")))
 static volatile struct limine_framebuffer_request fb_request = {
     .id = LIMINE_FRAMEBUFFER_REQUEST_ID,
+    .revision = 0,
+    .response = NULL,
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_hhdm_request hhdm_request = {
+    .id = LIMINE_HHDM_REQUEST_ID,
+    .revision = 0,
+    .response = NULL,
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_memmap_request memmap_request = {
+    .id = LIMINE_MEMMAP_REQUEST_ID,
     .revision = 0,
     .response = NULL,
 };
@@ -35,6 +50,11 @@ void _start(void) {
     if (fb_request.response && fb_request.response->framebuffer_count > 0) {
         orbis_fb_init(fb_request.response->framebuffers[0]);
     }
+
+    if (!hhdm_request.response) {
+        orbis_panic("Limine HHDM response missing");
+    }
+    orbis_pmm_init(memmap_request.response, hhdm_request.response->offset);
 
     orbis_gc_init();
     kmain();
