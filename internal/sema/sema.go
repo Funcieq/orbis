@@ -1276,6 +1276,19 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 		if v, ok := c.lookupVar(e.Name); ok {
 			return v.typ, nil
 		}
+		if c.curMod != "" {
+			if modFuncs, mok := c.out.Modules[c.curMod]; mok {
+				if fn, ok := modFuncs[e.Name]; ok {
+					return &Type{
+						Kind:       KindFunc,
+						Size:       8,
+						Align:      8,
+						FuncParams: fn.Params,
+						FuncRet:    fn.Ret,
+					}, nil
+				}
+			}
+		}
 		if fn, ok := c.out.Funcs[e.Name]; ok {
 			return &Type{
 				Kind:       KindFunc,

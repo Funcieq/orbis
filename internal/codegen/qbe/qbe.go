@@ -1087,6 +1087,13 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 			e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", t, qbeType(slot.typ), qbeLoadOp(slot.typ), slot.addr))
 			return t, nil
 		}
+		for mod, modFuncs := range e.cf.Modules {
+			if e.curFunc != nil && strings.HasPrefix(e.curFunc.Symbol, mod+"_") {
+				if fn, ok := modFuncs[ex.Name]; ok {
+					return "$" + fn.Symbol, nil
+				}
+			}
+		}
 		if fn, ok := e.cf.Funcs[ex.Name]; ok {
 			return "$" + fn.Symbol, nil
 		}
