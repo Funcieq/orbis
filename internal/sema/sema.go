@@ -236,6 +236,31 @@ func Check(file *ast.File) (*CheckedFile, error) {
 			},
 		}
 
+	// Pass 0: register imported struct/class names so imported function signatures can reference them.
+	for _, dep := range file.Deps {
+		for _, decl := range dep.Decls {
+			switch d := decl.(type) {
+			case *ast.StructDecl:
+				if len(d.TypeParams) > 0 {
+					continue
+				}
+				if _, exists := c.out.Types[d.Name]; !exists {
+					_, packed := ast.HasAttr(d.Attrs, "packed")
+					c.out.Types[d.Name] = &Type{Kind: KindStruct, Name: d.Name, Packed: packed}
+				}
+			case *ast.ClassDecl:
+				if len(d.TypeParams) > 0 {
+					continue
+				}
+				if _, exists := c.out.Types[d.Name]; !exists {
+					t := &Type{Kind: KindClass, Name: d.Name}
+					c.out.Types[d.Name] = t
+					c.out.Classes = append(c.out.Classes, t)
+				}
+			}
+		}
+	}
+
 	// Register imported module functions in their own namespaces first.
 	for _, dep := range file.Deps {
 		if _, ok := c.out.Modules[dep.Module]; !ok {
@@ -296,30 +321,7 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		}
 	}
 
-	// Pass 1: register imported and local struct/class names (defer generic templates).
-	for _, dep := range file.Deps {
-		for _, decl := range dep.Decls {
-			switch d := decl.(type) {
-			case *ast.StructDecl:
-				if len(d.TypeParams) > 0 {
-					continue
-				}
-				if _, exists := c.out.Types[d.Name]; !exists {
-					_, packed := ast.HasAttr(d.Attrs, "packed")
-					c.out.Types[d.Name] = &Type{Kind: KindStruct, Name: d.Name, Packed: packed}
-				}
-			case *ast.ClassDecl:
-				if len(d.TypeParams) > 0 {
-					continue
-				}
-				if _, exists := c.out.Types[d.Name]; !exists {
-					t := &Type{Kind: KindClass, Name: d.Name}
-					c.out.Types[d.Name] = t
-					c.out.Classes = append(c.out.Classes, t)
-				}
-			}
-		}
-	}
+	// Pass 1: register local struct/class names (defer generic templates).
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.StructDecl:
