@@ -505,3 +505,19 @@ fn main(): void {
 		}
 	}
 }
+
+func TestArraySlicing(t *testing.T) {
+	src := `
+module test
+@entry
+fn main(): void {
+	let nums = [1, 2, 3, 4]
+	let sub = nums[1..3]
+	let n = sub.len()
+}
+`
+	ir := compileIR(t, src)
+	if !strings.Contains(ir, "call $orbis_array_slice(") {
+		t.Fatalf("expected slice to call $orbis_array_slice\nIR:\n%s", ir)
+	}
+}
