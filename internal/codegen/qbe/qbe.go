@@ -215,7 +215,9 @@ func (e *emitter) countGCSlots(fn *sema.FuncInfo) int {
 				if t, ok := e.cf.VarTypes[s]; ok && t.IsGC() {
 					n++
 				}
-				walkExpr(s.Init)
+				if s.Init != nil {
+					walkExpr(s.Init)
+				}
 			case *ast.AssignStmt:
 				walkExpr(s.Target)
 				walkExpr(s.Value)
@@ -409,6 +411,19 @@ func (e *emitter) emitStmt(st ast.Stmt) error {
 	switch s := st.(type) {
 	case *ast.VarStmt:
 		vt := e.cf.VarTypes[s]
+		if s.Init == nil {
+			slot := e.allocLocal(s.Name, vt, e.gcFrame != "" && vt.IsGC())
+			if vt.Kind == sema.KindStruct {
+				for off := 0; off < vt.Size; off++ {
+					t := e.tmp()
+					fmt.Fprintf(&e.out, "\t%s =l add %s, %d\n", t, slot.addr, off)
+					fmt.Fprintf(&e.out, "\tstoreb 0, %s\n", t)
+				}
+			} else {
+				e.emitStoreLocal(slot, "0")
+			}
+			return nil
+		}
 		val, err := e.emitExpr(s.Init)
 		if err != nil {
 			return err
@@ -1333,7 +1348,11 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 			if id, ok := ex.Expr.(*ast.Ident); ok {
 				return e.locals[id.Name].addr, nil
 			}
-			return "", fmt.Errorf("address-of only supports local variables in v0.1")
+			if fe, ok := ex.Expr.(*ast.FieldExpr); ok {
+				addr, _, err := e.emitFieldAddr(fe)
+				return addr, err
+			}
+			return "", fmt.Errorf("address-of only supports local variables and fields")
 		case lexer.Star:
 			ptr, err := e.emitExpr(ex.Expr)
 			if err != nil {

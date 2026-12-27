@@ -472,12 +472,17 @@ func (p *Parser) parseStmt() (ast.Stmt, error) {
 				return nil, err
 			}
 		}
-		if _, err := p.expect(lexer.Eq); err != nil {
-			return nil, err
-		}
-		initExpr, err := p.parseExpr()
-		if err != nil {
-			return nil, err
+		var initExpr ast.Expr
+		if p.cur().Kind == lexer.Eq {
+			p.advance()
+			initExpr, err = p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+		} else if !(tok.Kind == lexer.Var && typ != nil) {
+			if _, err := p.expect(lexer.Eq); err != nil {
+				return nil, err
+			}
 		}
 		return &ast.VarStmt{
 			Mutable: tok.Kind == lexer.Var,

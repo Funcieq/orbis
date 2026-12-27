@@ -273,7 +273,30 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		}
 	}
 
-	// Pass 1: register struct and class names (defer generic templates).
+	// Pass 1: register imported and local struct/class names (defer generic templates).
+	for _, dep := range file.Deps {
+		for _, decl := range dep.Decls {
+			switch d := decl.(type) {
+			case *ast.StructDecl:
+				if len(d.TypeParams) > 0 {
+					continue
+				}
+				if _, exists := c.out.Types[d.Name]; !exists {
+					_, packed := ast.HasAttr(d.Attrs, "packed")
+					c.out.Types[d.Name] = &Type{Kind: KindStruct, Name: d.Name, Packed: packed}
+				}
+			case *ast.ClassDecl:
+				if len(d.TypeParams) > 0 {
+					continue
+				}
+				if _, exists := c.out.Types[d.Name]; !exists {
+					t := &Type{Kind: KindClass, Name: d.Name}
+					c.out.Types[d.Name] = t
+					c.out.Classes = append(c.out.Classes, t)
+				}
+			}
+		}
+	}
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.StructDecl:
@@ -335,7 +358,33 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		}
 	}
 
-	// Pass 2: resolve concrete struct/class fields and compute layouts.
+	// Pass 2: resolve imported and local concrete struct/class fields and compute layouts.
+	for _, dep := range file.Deps {
+		for _, decl := range dep.Decls {
+			switch d := decl.(type) {
+			case *ast.StructDecl:
+				if len(d.TypeParams) > 0 {
+					continue
+				}
+				t := c.out.Types[d.Name]
+				if len(t.Fields) == 0 && len(d.Fields) > 0 {
+					if err := c.layoutType(t, d.Fields); err != nil {
+						return nil, err
+					}
+				}
+			case *ast.ClassDecl:
+				if len(d.TypeParams) > 0 {
+					continue
+				}
+				t := c.out.Types[d.Name]
+				if len(t.Fields) == 0 && len(d.Fields) > 0 {
+					if err := c.layoutType(t, d.Fields); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+	}
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.StructDecl:
@@ -480,6 +529,44 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		return nil
 	}
 
+	depMethodMods := make(map[*FuncInfo]string)
+	for _, dep := range file.Deps {
+		for _, decl := range dep.Decls {
+			switch d := decl.(type) {
+			case *ast.StructDecl:
+				if len(d.TypeParams) > 0 {
+					continue
+				}
+				owner := c.out.Types[d.Name]
+				for _, m := range d.Methods {
+					key := owner.Name + "_" + m.Name
+					if _, exists := c.out.Funcs[key]; exists {
+						continue
+					}
+					if err := registerFunc(m, owner); err != nil {
+						return nil, err
+					}
+					depMethodMods[c.out.Funcs[key]] = dep.Module
+				}
+			case *ast.ClassDecl:
+				if len(d.TypeParams) > 0 {
+					continue
+				}
+				owner := c.out.Types[d.Name]
+				for _, m := range d.Methods {
+					key := owner.Name + "_" + m.Name
+					if _, exists := c.out.Funcs[key]; exists {
+						continue
+					}
+					if err := registerFunc(m, owner); err != nil {
+						return nil, err
+					}
+					depMethodMods[c.out.Funcs[key]] = dep.Module
+				}
+			}
+		}
+	}
+
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
@@ -538,11 +625,12 @@ func Check(file *ast.File) (*CheckedFile, error) {
 	}
 	c.curMod = ""
 
-	// Pass 5: type-check root function bodies.
+	// Pass 5: type-check root function bodies (and imported struct/class methods).
 	for _, info := range c.out.Funcs {
 		if info.IsExtern {
 			continue
 		}
+		c.curMod = depMethodMods[info]
 		c.curFunc = info
 		c.pushScope()
 		for i, p := range info.Decl.Params {
@@ -553,6 +641,7 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		}
 		c.popScope()
 	}
+	c.curMod = ""
 
 	return out, nil
 }
@@ -867,6 +956,24 @@ func (c *Checker) checkBlock(blk *ast.Block) error {
 func (c *Checker) checkStmt(st ast.Stmt) error {
 	switch s := st.(type) {
 	case *ast.VarStmt:
+		if s.Init == nil {
+			if s.Type == nil {
+				return fmt.Errorf("%s: variable %q requires a type or initializer", s.Pos, s.Name)
+			}
+			varTyp, err := c.resolveType(s.Type)
+			if err != nil {
+				return err
+			}
+			if varTyp.Kind == KindVoid {
+				return fmt.Errorf("%s: variable %q cannot have type void", s.Pos, s.Name)
+			}
+			if varTyp.IsGC() {
+				c.curFunc.HasGCLocal = true
+			}
+			c.out.VarTypes[s] = varTyp
+			c.defineVar(s.Name, varTyp, s.Mutable)
+			return nil
+		}
 		initType, err := c.checkExpr(s.Init)
 		if err != nil {
 			return err
