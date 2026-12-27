@@ -413,6 +413,7 @@ fn kmain(): void {
     sys.usermode_demo()
     sched.demo()
     sync.demo()
+    sched.preempt_demo()
     var sl: Spinlock
     sl.init()
     sl.lock()
