@@ -5,6 +5,10 @@ module vmm
 fn cr3(): u64
 
 @nogc
+@extern("orbis_vmm_levels")
+fn levels(): u64
+
+@nogc
 @extern("orbis_vmm_map")
 fn map(virt: u64, phys: u64, flags: u64): bool
 
