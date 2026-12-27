@@ -1,0 +1,12 @@
+module fmt
+
+@extern("orbis_str_from_u64")
+fn u64(val: u64): string
+
+fn size_mib(bytes: u64): string {
+    return u64(bytes / (1024 * 1024)) + " MiB"
+}
+
+fn size_kib(bytes: u64): string {
+    return u64(bytes / 1024) + " KiB"
+}

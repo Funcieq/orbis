@@ -1,0 +1,21 @@
+module str
+
+@nogc
+@extern("orbis_str_len")
+fn len(s: string): u64
+
+@nogc
+@extern("orbis_str_char_at")
+fn char_at(s: string, idx: u64): u8
+
+@extern("orbis_str_substr")
+fn substr(s: string, start: u64, count: u64): string
+
+@nogc
+@extern("orbis_str_starts_with")
+fn starts_with(s: string, prefix: string): bool
+
+@nogc
+fn is_empty(s: string): bool {
+    return len(s) == 0
+}
