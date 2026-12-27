@@ -76,10 +76,11 @@ func (f *FuncDecl) GetPos() lexer.Pos {
 
 // StructDecl represents an unmanaged value struct type.
 type StructDecl struct {
-	Attrs  []Attr
-	Name   string
-	Fields []Field
-	Pos    lexer.Pos
+	Attrs   []Attr
+	Name    string
+	Fields  []Field
+	Methods []*FuncDecl
+	Pos     lexer.Pos
 }
 
 func (*StructDecl) declNode()          {}
@@ -90,10 +91,11 @@ func (s *StructDecl) GetPos() lexer.Pos {
 
 // ClassDecl represents a GC-managed reference class type.
 type ClassDecl struct {
-	Attrs  []Attr
-	Name   string
-	Fields []Field
-	Pos    lexer.Pos
+	Attrs   []Attr
+	Name    string
+	Fields  []Field
+	Methods []*FuncDecl
+	Pos     lexer.Pos
 }
 
 func (*ClassDecl) declNode()          {}
@@ -167,6 +169,14 @@ type ExprStmt struct {
 }
 
 func (*ExprStmt) stmtNode() {}
+
+// DeferStmt schedules an expression to run in LIFO order before function return.
+type DeferStmt struct {
+	Expr Expr
+	Pos  lexer.Pos
+}
+
+func (*DeferStmt) stmtNode() {}
 
 // Expr is an expression node.
 type Expr interface {

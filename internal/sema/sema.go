@@ -30,6 +30,7 @@ type Type struct {
 	Volatile bool
 	Elem     *Type
 	Fields   []FieldInfo
+	Methods  map[string]*FuncInfo
 	Packed   bool
 }
 
@@ -137,13 +138,14 @@ type FuncInfo struct {
 
 // CheckedFile is the semantic analysis output consumed by code generation.
 type CheckedFile struct {
-	File      *ast.File
-	Types     map[string]*Type
-	Classes   []*Type
-	Funcs     map[string]*FuncInfo
-	FuncOrder []*FuncInfo
-	ExprTypes map[ast.Expr]*Type
-	VarTypes  map[*ast.VarStmt]*Type
+	File        *ast.File
+	Types       map[string]*Type
+	Classes     []*Type
+	Funcs       map[string]*FuncInfo
+	FuncOrder   []*FuncInfo
+	ExprTypes   map[ast.Expr]*Type
+	VarTypes    map[*ast.VarStmt]*Type
+	MethodCalls map[*ast.CallExpr]*FuncInfo
 }
 
 type Checker struct {
@@ -165,8 +167,9 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		File:      file,
 		Types:     make(map[string]*Type),
 		Funcs:     make(map[string]*FuncInfo),
-		ExprTypes: make(map[ast.Expr]*Type),
-		VarTypes:  make(map[*ast.VarStmt]*Type),
+		ExprTypes:   make(map[ast.Expr]*Type),
+		VarTypes:    make(map[*ast.VarStmt]*Type),
+		MethodCalls: make(map[*ast.CallExpr]*FuncInfo),
 	}
 	c := &Checker{
 		out: out,
@@ -216,32 +219,35 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		}
 	}
 
-	// Pass 3: register function signatures.
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok {
-			continue
+	// Pass 3: register function and method signatures.
+	registerFunc := func(fn *ast.FuncDecl, owner *Type) error {
+		key := fn.Name
+		if owner != nil {
+			key = owner.Name + "_" + fn.Name
 		}
-		if _, exists := c.out.Funcs[fn.Name]; exists {
-			return nil, fmt.Errorf("%s: duplicate function %q", fn.Pos, fn.Name)
+		if _, exists := c.out.Funcs[key]; exists {
+			return fmt.Errorf("%s: duplicate function %q", fn.Pos, key)
 		}
 		_, isNoGC := ast.HasAttr(fn.Attrs, "nogc")
 		_, isEntry := ast.HasAttr(fn.Attrs, "entry")
 		extAttr, isExtern := ast.HasAttr(fn.Attrs, "extern")
 		if isEntry {
+			if owner != nil {
+				return fmt.Errorf("%s: method %q cannot be @entry", fn.Pos, key)
+			}
 			c.entryCount++
 			if c.entryCount > 1 {
-				return nil, fmt.Errorf("%s: multiple @entry functions declared", fn.Pos)
+				return fmt.Errorf("%s: multiple @entry functions declared", fn.Pos)
 			}
 		}
 		if isExtern && fn.Body != nil {
-			return nil, fmt.Errorf("%s: @extern function %q must not have a body", fn.Pos, fn.Name)
+			return fmt.Errorf("%s: @extern function %q must not have a body", fn.Pos, key)
 		}
 		if !isExtern && fn.Body == nil {
-			return nil, fmt.Errorf("%s: function %q requires a body (or @extern)", fn.Pos, fn.Name)
+			return fmt.Errorf("%s: function %q requires a body (or @extern)", fn.Pos, key)
 		}
 
-		sym := fn.Name
+		sym := key
 		if isExtern && extAttr.Arg != "" {
 			sym = extAttr.Arg
 		}
@@ -252,9 +258,22 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		params := make([]*Type, len(fn.Params))
 		hasGCLocal := false
 		for i, p := range fn.Params {
-			pt, err := c.resolveType(p.Type)
-			if err != nil {
-				return nil, err
+			var pt *Type
+			var err error
+			if p.Type == nil {
+				if owner == nil {
+					return fmt.Errorf("%s: parameter %q requires a type", p.Pos, p.Name)
+				}
+				if owner.Kind == KindClass {
+					pt = owner
+				} else {
+					pt = &Type{Kind: KindPtr, Name: "*" + owner.Name, Size: 8, Align: 8, Elem: owner}
+				}
+			} else {
+				pt, err = c.resolveType(p.Type)
+				if err != nil {
+					return err
+				}
 			}
 			params[i] = pt
 			if pt.IsGC() {
@@ -266,7 +285,7 @@ func Check(file *ast.File) (*CheckedFile, error) {
 			var err error
 			ret, err = c.resolveType(fn.Ret)
 			if err != nil {
-				return nil, err
+				return err
 			}
 		}
 
@@ -280,8 +299,38 @@ func Check(file *ast.File) (*CheckedFile, error) {
 			IsExtern:   isExtern,
 			HasGCLocal: hasGCLocal,
 		}
-		c.out.Funcs[fn.Name] = info
+		c.out.Funcs[key] = info
 		c.out.FuncOrder = append(c.out.FuncOrder, info)
+		if owner != nil {
+			if owner.Methods == nil {
+				owner.Methods = make(map[string]*FuncInfo)
+			}
+			owner.Methods[fn.Name] = info
+		}
+		return nil
+	}
+
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if err := registerFunc(d, nil); err != nil {
+				return nil, err
+			}
+		case *ast.StructDecl:
+			owner := c.out.Types[d.Name]
+			for _, m := range d.Methods {
+				if err := registerFunc(m, owner); err != nil {
+					return nil, err
+				}
+			}
+		case *ast.ClassDecl:
+			owner := c.out.Types[d.Name]
+			for _, m := range d.Methods {
+				if err := registerFunc(m, owner); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 
 	// Pass 4: type-check function bodies.
@@ -501,6 +550,10 @@ func (c *Checker) checkStmt(st ast.Stmt) error {
 		_, err := c.checkExpr(s.Expr)
 		return err
 
+	case *ast.DeferStmt:
+		_, err := c.checkExpr(s.Expr)
+		return err
+
 	default:
 		return fmt.Errorf("unsupported statement %T", st)
 	}
@@ -579,30 +632,64 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 		return f.Type, nil
 
 	case *ast.CallExpr:
-		id, ok := e.Callee.(*ast.Ident)
-		if !ok {
-			return nil, fmt.Errorf("%s: only direct function calls are supported in v0.1", e.Pos)
-		}
-		fn, ok := c.out.Funcs[id.Name]
-		if !ok {
-			return nil, fmt.Errorf("%s: undefined function %q", id.Pos, id.Name)
-		}
-		if c.curFunc.IsNoGC && !fn.IsNoGC {
-			return nil, fmt.Errorf("%s: @nogc function %q cannot call non-@nogc function %q", e.Pos, c.curFunc.Decl.Name, fn.Decl.Name)
-		}
-		if len(e.Args) != len(fn.Params) {
-			return nil, fmt.Errorf("%s: function %q expects %d args, got %d", e.Pos, id.Name, len(fn.Params), len(e.Args))
-		}
-		for i, arg := range e.Args {
-			at, err := c.checkExpr(arg)
+		switch callee := e.Callee.(type) {
+		case *ast.Ident:
+			fn, ok := c.out.Funcs[callee.Name]
+			if !ok {
+				return nil, fmt.Errorf("%s: undefined function %q", callee.Pos, callee.Name)
+			}
+			if c.curFunc.IsNoGC && !fn.IsNoGC {
+				return nil, fmt.Errorf("%s: @nogc function %q cannot call non-@nogc function %q", e.Pos, c.curFunc.Decl.Name, fn.Decl.Name)
+			}
+			if len(e.Args) != len(fn.Params) {
+				return nil, fmt.Errorf("%s: function %q expects %d args, got %d", e.Pos, callee.Name, len(fn.Params), len(e.Args))
+			}
+			for i, arg := range e.Args {
+				at, err := c.checkExpr(arg)
+				if err != nil {
+					return nil, err
+				}
+				if !c.isAssignable(fn.Params[i], at, arg) {
+					return nil, fmt.Errorf("%s: argument %d of %q: expected %s, got %s", arg.GetPos(), i+1, callee.Name, fn.Params[i], at)
+				}
+			}
+			return fn.Ret, nil
+
+		case *ast.FieldExpr:
+			objType, err := c.checkExpr(callee.Object)
 			if err != nil {
 				return nil, err
 			}
-			if !c.isAssignable(fn.Params[i], at, arg) {
-				return nil, fmt.Errorf("%s: argument %d of %q: expected %s, got %s", arg.GetPos(), i+1, id.Name, fn.Params[i], at)
+			base := objType
+			if base.Kind == KindPtr && (base.Elem.Kind == KindStruct || base.Elem.Kind == KindClass) {
+				base = base.Elem
 			}
+			method, ok := base.Methods[callee.Field]
+			if !ok {
+				return nil, fmt.Errorf("%s: type %s has no method %q", callee.Pos, base, callee.Field)
+			}
+			if c.curFunc.IsNoGC && !method.IsNoGC {
+				return nil, fmt.Errorf("%s: @nogc function %q cannot call non-@nogc method %s.%s", e.Pos, c.curFunc.Decl.Name, base.Name, callee.Field)
+			}
+			expectedArgs := len(method.Params) - 1
+			if len(e.Args) != expectedArgs {
+				return nil, fmt.Errorf("%s: method %s.%s expects %d args, got %d", e.Pos, base.Name, callee.Field, expectedArgs, len(e.Args))
+			}
+			for i, arg := range e.Args {
+				at, err := c.checkExpr(arg)
+				if err != nil {
+					return nil, err
+				}
+				if !c.isAssignable(method.Params[i+1], at, arg) {
+					return nil, fmt.Errorf("%s: argument %d of %s.%s: expected %s, got %s", arg.GetPos(), i+1, base.Name, callee.Field, method.Params[i+1], at)
+				}
+			}
+			c.out.MethodCalls[e] = method
+			return method.Ret, nil
+
+		default:
+			return nil, fmt.Errorf("%s: only direct function and method calls are supported", e.Pos)
 		}
-		return fn.Ret, nil
 
 	case *ast.CastExpr:
 		src, err := c.checkExpr(e.Expr)
@@ -655,7 +742,8 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 			return nil, err
 		}
 		switch e.Op {
-		case lexer.Plus, lexer.Minus, lexer.Star, lexer.Slash, lexer.Percent:
+		case lexer.Plus, lexer.Minus, lexer.Star, lexer.Slash, lexer.Percent,
+			lexer.Amp, lexer.Pipe, lexer.Caret, lexer.LtLt, lexer.GtGt:
 			if lt.IsInteger() && rt.IsInteger() {
 				if lt.Size >= rt.Size {
 					return lt, nil

@@ -34,6 +34,7 @@ const (
 	New
 	As
 	Volatile
+	Defer
 
 	// Punctuation and operators
 	LParen    // (
@@ -60,7 +61,11 @@ const (
 	Percent   // %
 	Amp       // &
 	AmpAmp    // &&
+	Pipe      // |
 	PipePipe  // ||
+	Caret     // ^
+	LtLt      // <<
+	GtGt      // >>
 )
 
 var keywords = map[string]Kind{
@@ -80,6 +85,7 @@ var keywords = map[string]Kind{
 	"new":      New,
 	"as":       As,
 	"volatile": Volatile,
+	"defer":    Defer,
 }
 
 var kindNames = map[Kind]string{
@@ -104,6 +110,7 @@ var kindNames = map[Kind]string{
 	New:       "new",
 	As:        "as",
 	Volatile:  "volatile",
+	Defer:     "defer",
 	LParen:    "(",
 	RParen:    ")",
 	LBrace:    "{",
@@ -128,7 +135,11 @@ var kindNames = map[Kind]string{
 	Percent:   "%",
 	Amp:       "&",
 	AmpAmp:    "&&",
+	Pipe:      "|",
 	PipePipe:  "||",
+	Caret:     "^",
+	LtLt:      "<<",
+	GtGt:      ">>",
 }
 
 func (k Kind) String() string {
@@ -338,11 +349,19 @@ func (l *Lexer) Next() (Token, error) {
 			l.advance()
 			return Token{Kind: LtEq, Text: "<=", Pos: p}, nil
 		}
+		if l.peek() == '<' {
+			l.advance()
+			return Token{Kind: LtLt, Text: "<<", Pos: p}, nil
+		}
 		return Token{Kind: Lt, Text: "<", Pos: p}, nil
 	case '>':
 		if l.peek() == '=' {
 			l.advance()
 			return Token{Kind: GtEq, Text: ">=", Pos: p}, nil
+		}
+		if l.peek() == '>' {
+			l.advance()
+			return Token{Kind: GtGt, Text: ">>", Pos: p}, nil
 		}
 		return Token{Kind: Gt, Text: ">", Pos: p}, nil
 	case '&':
@@ -356,7 +375,9 @@ func (l *Lexer) Next() (Token, error) {
 			l.advance()
 			return Token{Kind: PipePipe, Text: "||", Pos: p}, nil
 		}
-		return Token{}, fmt.Errorf("%s: unexpected character '|'", p)
+		return Token{Kind: Pipe, Text: "|", Pos: p}, nil
+	case '^':
+		return Token{Kind: Caret, Text: "^", Pos: p}, nil
 	default:
 		return Token{}, fmt.Errorf("%s: unexpected character %q", p, ch)
 	}

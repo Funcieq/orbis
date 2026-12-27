@@ -110,7 +110,7 @@ func (p *Parser) parseDecl() (ast.Decl, error) {
 	}
 	switch p.cur().Kind {
 	case lexer.Fn:
-		return p.parseFuncDecl(attrs)
+		return p.parseFuncDecl(attrs, false)
 	case lexer.Struct:
 		return p.parseStructDecl(attrs)
 	case lexer.Class:
@@ -143,7 +143,7 @@ func (p *Parser) parseType() (*ast.TypeRef, error) {
 	return nil, fmt.Errorf("%s: expected type, got %s", t.Pos, t.Kind)
 }
 
-func (p *Parser) parseFuncDecl(attrs []ast.Attr) (*ast.FuncDecl, error) {
+func (p *Parser) parseFuncDecl(attrs []ast.Attr, allowSelf bool) (*ast.FuncDecl, error) {
 	fnTok, _ := p.expect(lexer.Fn)
 	nameTok, err := p.expect(lexer.Ident)
 	if err != nil {
@@ -159,12 +159,18 @@ func (p *Parser) parseFuncDecl(attrs []ast.Attr) (*ast.FuncDecl, error) {
 			if err != nil {
 				return nil, err
 			}
-			if _, err := p.expect(lexer.Colon); err != nil {
-				return nil, err
-			}
-			pt, err := p.parseType()
-			if err != nil {
-				return nil, err
+			var pt *ast.TypeRef
+			if allowSelf && len(params) == 0 && pn.Text == "self" && p.cur().Kind != lexer.Colon {
+				// Implicit receiver type filled in by sema.
+				pt = nil
+			} else {
+				if _, err := p.expect(lexer.Colon); err != nil {
+					return nil, err
+				}
+				pt, err = p.parseType()
+				if err != nil {
+					return nil, err
+				}
 			}
 			params = append(params, ast.Param{Name: pn.Text, Type: pt, Pos: pn.Pos})
 			if p.cur().Kind != lexer.Comma {
@@ -201,23 +207,37 @@ func (p *Parser) parseFuncDecl(attrs []ast.Attr) (*ast.FuncDecl, error) {
 	}, nil
 }
 
-func (p *Parser) parseFields() ([]ast.Field, error) {
+func (p *Parser) parseTypeMembers() ([]ast.Field, []*ast.FuncDecl, error) {
 	if _, err := p.expect(lexer.LBrace); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var fields []ast.Field
+	var methods []*ast.FuncDecl
 	p.skipSemicolons()
 	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		if p.cur().Kind == lexer.At || p.cur().Kind == lexer.Fn {
+			attrs, err := p.parseAttrs()
+			if err != nil {
+				return nil, nil, err
+			}
+			m, err := p.parseFuncDecl(attrs, true)
+			if err != nil {
+				return nil, nil, err
+			}
+			methods = append(methods, m)
+			p.skipSemicolons()
+			continue
+		}
 		fn, err := p.expect(lexer.Ident)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, err := p.expect(lexer.Colon); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ft, err := p.parseType()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		fields = append(fields, ast.Field{Name: fn.Text, Type: ft, Pos: fn.Pos})
 		if p.cur().Kind == lexer.Comma {
@@ -226,9 +246,9 @@ func (p *Parser) parseFields() ([]ast.Field, error) {
 		p.skipSemicolons()
 	}
 	if _, err := p.expect(lexer.RBrace); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return fields, nil
+	return fields, methods, nil
 }
 
 func (p *Parser) parseStructDecl(attrs []ast.Attr) (*ast.StructDecl, error) {
@@ -237,11 +257,11 @@ func (p *Parser) parseStructDecl(attrs []ast.Attr) (*ast.StructDecl, error) {
 	if err != nil {
 		return nil, err
 	}
-	fields, err := p.parseFields()
+	fields, methods, err := p.parseTypeMembers()
 	if err != nil {
 		return nil, err
 	}
-	return &ast.StructDecl{Attrs: attrs, Name: name.Text, Fields: fields, Pos: tok.Pos}, nil
+	return &ast.StructDecl{Attrs: attrs, Name: name.Text, Fields: fields, Methods: methods, Pos: tok.Pos}, nil
 }
 
 func (p *Parser) parseClassDecl(attrs []ast.Attr) (*ast.ClassDecl, error) {
@@ -250,11 +270,11 @@ func (p *Parser) parseClassDecl(attrs []ast.Attr) (*ast.ClassDecl, error) {
 	if err != nil {
 		return nil, err
 	}
-	fields, err := p.parseFields()
+	fields, methods, err := p.parseTypeMembers()
 	if err != nil {
 		return nil, err
 	}
-	return &ast.ClassDecl{Attrs: attrs, Name: name.Text, Fields: fields, Pos: tok.Pos}, nil
+	return &ast.ClassDecl{Attrs: attrs, Name: name.Text, Fields: fields, Methods: methods, Pos: tok.Pos}, nil
 }
 
 func (p *Parser) parseBlock() (*ast.Block, error) {
@@ -341,6 +361,14 @@ func (p *Parser) parseStmt() (ast.Stmt, error) {
 		}
 		return &ast.WhileStmt{Cond: cond, Body: body, Pos: tok.Pos}, nil
 
+	case lexer.Defer:
+		tok := p.advance()
+		expr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		return &ast.DeferStmt{Expr: expr, Pos: tok.Pos}, nil
+
 	case lexer.Return:
 		tok := p.advance()
 		var val ast.Expr
@@ -381,14 +409,22 @@ func binaryPrec(k lexer.Kind) int {
 		return 1
 	case lexer.AmpAmp:
 		return 2
-	case lexer.EqEq, lexer.BangEq:
+	case lexer.Pipe:
 		return 3
-	case lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
+	case lexer.Caret:
 		return 4
-	case lexer.Plus, lexer.Minus:
+	case lexer.Amp:
 		return 5
-	case lexer.Star, lexer.Slash, lexer.Percent:
+	case lexer.EqEq, lexer.BangEq:
 		return 6
+	case lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
+		return 7
+	case lexer.LtLt, lexer.GtGt:
+		return 8
+	case lexer.Plus, lexer.Minus:
+		return 9
+	case lexer.Star, lexer.Slash, lexer.Percent:
+		return 10
 	default:
 		return 0
 	}

@@ -38,6 +38,7 @@ type emitter struct {
 	gcFrame   string
 	gcPrev    string
 	gcSlots   int
+	defers    []ast.Expr
 	curIsTerm bool
 }
 
@@ -188,6 +189,7 @@ func (e *emitter) emitFunc(fn *sema.FuncInfo) error {
 	e.gcFrame = ""
 	e.gcPrev = ""
 	e.gcSlots = 0
+	e.defers = nil
 	e.curIsTerm = false
 
 	// Signature
@@ -240,6 +242,9 @@ func (e *emitter) emitFunc(fn *sema.FuncInfo) error {
 	}
 
 	if !e.curIsTerm {
+		if err := e.emitDefers(); err != nil {
+			return err
+		}
 		e.emitPopGCFrame()
 		if fn.Ret.Kind == sema.KindVoid {
 			e.out.WriteString("\tret\n")
@@ -248,6 +253,15 @@ func (e *emitter) emitFunc(fn *sema.FuncInfo) error {
 		}
 	}
 	e.out.WriteString("}\n\n")
+	return nil
+}
+
+func (e *emitter) emitDefers() error {
+	for i := len(e.defers) - 1; i >= 0; i-- {
+		if _, err := e.emitExpr(e.defers[i]); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -346,9 +360,15 @@ func (e *emitter) emitStmt(st ast.Stmt) error {
 			if err != nil {
 				return err
 			}
+			if err := e.emitDefers(); err != nil {
+				return err
+			}
 			e.emitPopGCFrame()
 			e.out.WriteString(fmt.Sprintf("\tret %s\n", v))
 		} else {
+			if err := e.emitDefers(); err != nil {
+				return err
+			}
 			e.emitPopGCFrame()
 			e.out.WriteString("\tret\n")
 		}
@@ -421,6 +441,10 @@ func (e *emitter) emitStmt(st ast.Stmt) error {
 		_, err := e.emitExpr(s.Expr)
 		return err
 
+	case *ast.DeferStmt:
+		e.defers = append(e.defers, s.Expr)
+		return nil
+
 	default:
 		return fmt.Errorf("unsupported statement %T", st)
 	}
@@ -487,6 +511,40 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		return t, nil
 
 	case *ast.CallExpr:
+		if method, ok := e.cf.MethodCalls[ex]; ok {
+			fe := ex.Callee.(*ast.FieldExpr)
+			objType := e.cf.ExprTypes[fe.Object]
+			var selfVal string
+			var err error
+			if objType.Kind == sema.KindStruct {
+				id, ok := fe.Object.(*ast.Ident)
+				if !ok {
+					return "", fmt.Errorf("struct method receiver requires identifier")
+				}
+				selfVal = e.locals[id.Name].addr
+			} else {
+				selfVal, err = e.emitExpr(fe.Object)
+				if err != nil {
+					return "", err
+				}
+			}
+			argParts := make([]string, len(ex.Args)+1)
+			argParts[0] = fmt.Sprintf("%s %s", qbeType(method.Params[0]), selfVal)
+			for i, a := range ex.Args {
+				v, err := e.emitExpr(a)
+				if err != nil {
+					return "", err
+				}
+				argParts[i+1] = fmt.Sprintf("%s %s", qbeType(method.Params[i+1]), v)
+			}
+			if method.Ret.Kind == sema.KindVoid {
+				e.out.WriteString(fmt.Sprintf("\tcall $%s(%s)\n", method.Symbol, strings.Join(argParts, ", ")))
+				return "", nil
+			}
+			t := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =%s call $%s(%s)\n", t, qbeType(method.Ret), method.Symbol, strings.Join(argParts, ", ")))
+			return t, nil
+		}
 		id := ex.Callee.(*ast.Ident)
 		fn := e.cf.Funcs[id.Name]
 		argParts := make([]string, len(ex.Args))
@@ -631,10 +689,20 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 			} else {
 				op = "cuge" + opType
 			}
-		case lexer.AmpAmp:
+		case lexer.Amp, lexer.AmpAmp:
 			op = "and"
-		case lexer.PipePipe:
+		case lexer.Pipe, lexer.PipePipe:
 			op = "or"
+		case lexer.Caret:
+			op = "xor"
+		case lexer.LtLt:
+			op = "shl"
+		case lexer.GtGt:
+			if resType.Signed {
+				op = "sar"
+			} else {
+				op = "shr"
+			}
 		}
 		t := e.tmp()
 		e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s, %s\n", t, qbeType(resType), op, lv, rv))
