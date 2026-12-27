@@ -46,5 +46,6 @@ uint8_t orbis_str_char_at(const char *s, uint64_t idx);
 const char *orbis_str_substr(const char *s, uint64_t start, uint64_t len);
 int orbis_str_starts_with(const char *s, const char *prefix);
 const char *orbis_str_from_u64(uint64_t val);
+const char *orbis_str_from_hex(uint64_t val, uint64_t width);
 
 #endif /* ORBIS_GC_H */

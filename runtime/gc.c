@@ -446,3 +446,17 @@ const char *orbis_str_from_u64(uint64_t val) {
     out[n] = '\0';
     return out;
 }
+
+const char *orbis_str_from_hex(uint64_t val, uint64_t width) {
+    static const char hex[] = "0123456789abcdef";
+    if (width == 0 || width > 16) {
+        width = 16;
+    }
+    char *out = (char *)orbis_gc_alloc(width + 1, NULL);
+    for (uint64_t i = 0; i < width; i++) {
+        uint64_t shift = (width - 1 - i) * 4;
+        out[i] = hex[(val >> shift) & 0xFULL];
+    }
+    out[width] = '\0';
+    return out;
+}
