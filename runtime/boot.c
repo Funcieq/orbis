@@ -6,6 +6,7 @@
 #include "io.h"
 #include "limine.h"
 #include "pmm.h"
+#include "ramfs.h"
 
 __attribute__((used, section(".limine_requests")))
 static volatile LIMINE_BASE_REVISION(3);
@@ -57,6 +58,7 @@ void _start(void) {
     orbis_pmm_init(memmap_request.response, hhdm_request.response->offset);
 
     orbis_gc_init();
+    orbis_fs_init();
     __asm__ volatile ("sti");
     kmain();
     orbis_halt();
