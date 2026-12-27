@@ -17,6 +17,8 @@ import fb
 import gc
 import input
 import mem
+import pci
+import rtc
 import serial
 import smp
 import time
@@ -26,7 +28,7 @@ fn kmain(): void {
     console.init()
     console.println("Welcome to my Orbis OS!")
     console.println("RAM usable: {mem.total_mb()} MiB | CPUs: {smp.online_count()}/{smp.cpu_count()}")
-    console.println("Type 'help' or 'halt'.")
+    console.println("PCI devices: {pci.count()} | Type 'help' or 'halt'.")
     serial.writeln("BOOT OK")
 
     while true {
@@ -38,13 +40,16 @@ fn kmain(): void {
         match cmd {
             "" => {}
             "help" => {
-                console.println("Commands: help, mem, cpus, gc, uptime, clear, halt")
+                console.println("Commands: help, mem, cpus, date, gc, uptime, clear, halt")
             }
             "mem" => {
                 console.println("Free RAM: {mem.free_mb()} MiB")
             }
             "cpus" => {
                 console.println("CPUs online: {smp.online_count()}/{smp.cpu_count()}")
+            }
+            "date" => {
+                console.println("{rtc.year()}-{rtc.month()}-{rtc.day()} {rtc.hour()}:{rtc.minute()}:{rtc.second()} UTC")
             }
             "gc" => {
                 console.println("GC collections: {gc.collections()}")
@@ -64,6 +69,103 @@ fn kmain(): void {
             }
         }
     }
+}
+`
+
+const guiTemplate = `module main
+
+import canvas
+import fb
+import font
+import mem
+import mouse
+import serial
+import time
+import ui
+
+@entry
+fn kmain(): void {
+    let c = canvas.create()
+    if !c.valid() {
+        serial.writeln("GUI FAIL: out of memory")
+        return
+    }
+    defer c.destroy()
+
+    let f_big = font.default()
+    let f_ui = font.compact()
+    let desktop = fb.rgb(15, 23, 42)
+    let win_bg = fb.rgb(24, 34, 53)
+    let win_bar = fb.rgb(30, 41, 59)
+    let accent = fb.rgb(56, 189, 248)
+    let cursor = fb.rgb(255, 255, 255)
+
+    let wx = c.width / 8
+    let wy = c.height / 8
+    let ww = (c.width * 3) / 4
+    let wh = (c.height * 3) / 4
+
+    let btn_quit = ui.button(wx + 24, wy + wh - 42, 90, 24, "Quit", f_ui)
+    btn_quit.border = fb.rgb(248, 113, 113)
+    let bar_ram = ui.progress_bar(wx + 24, wy + 116, 200, 12, mem.used_bytes(), mem.total_bytes(), fb.rgb(74, 222, 128))
+
+    c.clear(desktop)
+    c.draw_window(wx, wy, ww, wh, 26, win_bg, win_bar, accent)
+    c.draw_string(f_ui, wx + 60, wy + 9, "My Orbis GUI OS", fb.rgb(226, 232, 240), 1)
+    c.draw_string(f_big, wx + 24, wy + 50, "Hello, GUI!", accent, 2)
+    c.draw_string(f_ui, wx + 24, wy + 102, "RAM Usage", fb.rgb(148, 163, 184), 1)
+    bar_ram.draw(c)
+    btn_quit.draw(c, false)
+    c.display()
+    serial.writeln("GUI BOOT OK")
+
+    var last_x = mouse.x()
+    var last_y = mouse.y()
+    var was_left = false
+    var last_hover = false
+    var running = true
+    fb.fill_rect(last_x as u32, last_y as u32, 8, 8, cursor)
+
+    while running && !mouse.right() {
+        let mx = mouse.x()
+        let my = mouse.y()
+        let left = mouse.left()
+        let moved = mx != last_x || my != last_y
+        let hovered = btn_quit.hovered(mx, my)
+
+        if btn_quit.clicked(mx, my, left, was_left) {
+            running = false
+        } else if moved || hovered != last_hover {
+            if moved {
+                c.display_rect(last_x, last_y, 8, 8)
+            }
+            if hovered != last_hover {
+                btn_quit.draw(c, hovered)
+                c.display_rect(btn_quit.bounds.x, btn_quit.bounds.y, btn_quit.bounds.w, btn_quit.bounds.h)
+            }
+            fb.fill_rect(mx as u32, my as u32, 8, 8, cursor)
+        }
+        last_x = mx
+        last_y = my
+        was_left = left
+        last_hover = hovered
+        time.sleep_ms(10)
+    }
+}
+`
+
+const minimalTemplate = `module main
+
+import console
+import mem
+import serial
+
+@entry
+fn kmain(): void {
+    console.init()
+    console.println("Hello from minimal Orbis OS!")
+    console.println("Usable RAM: {mem.total_mb()} MiB")
+    serial.writeln("MINIMAL BOOT OK")
 }
 `
 
@@ -130,11 +232,31 @@ func main() {
 		fmt.Printf("orbis toolkit v%s\n", version)
 	case "doctor":
 		cmdDoctor()
+	case "templates":
+		fmt.Println("Available templates for 'orbis new':")
+		fmt.Println("  shell    Interactive terminal OS with RTC, PCI, SMP, GC (default)")
+		fmt.Println("  gui      Double-buffered Canvas window, PS/2 mouse, UI button, RAM bar")
+		fmt.Println("  minimal  Minimal bare-metal kernel with console + serial")
 	case "new":
-		if len(os.Args) != 3 {
-			die("usage: orbis new <project-dir>")
+		tmpl := "shell"
+		dir := ""
+		for i := 2; i < len(os.Args); i++ {
+			if os.Args[i] == "--template" || os.Args[i] == "-t" {
+				if i+1 >= len(os.Args) {
+					die("--template requires a name (shell, gui, minimal)")
+				}
+				i++
+				tmpl = os.Args[i]
+			} else if strings.HasPrefix(os.Args[i], "-") {
+				die("unknown flag %q", os.Args[i])
+			} else {
+				dir = os.Args[i]
+			}
 		}
-		cmdNew(os.Args[2])
+		if dir == "" {
+			die("usage: orbis new [--template shell|gui|minimal] <project-dir>")
+		}
+		cmdNew(dir, tmpl)
 	case "build":
 		opts := parseBuildOpts(os.Args[2:])
 		isoPath := cmdBuild(opts)
@@ -156,7 +278,8 @@ func usage() {
 	fmt.Println("orbis - Orbis OSDev Toolkit CLI")
 	fmt.Println()
 	fmt.Println("Usage:")
-	fmt.Println("  orbis new <dir>                 Create a new bootable Orbis OS project")
+	fmt.Println("  orbis new [--template T] <dir>  Create a new bootable Orbis OS project")
+	fmt.Println("  orbis templates                 List available project templates")
 	fmt.Println("  orbis build [opts] [file.orb]   Compile kernel and build build/orbis.iso")
 	fmt.Println("  orbis run [opts] [file.orb]     Build and boot the OS in QEMU")
 	fmt.Println("  orbis doctor                    Check required toolchain dependencies")
@@ -214,7 +337,18 @@ func cmdDoctor() {
 	fmt.Println("[orbis] environment ready.")
 }
 
-func cmdNew(dir string) {
+func cmdNew(dir string, tmpl string) {
+	var body string
+	switch tmpl {
+	case "shell":
+		body = starterTemplate
+	case "gui":
+		body = guiTemplate
+	case "minimal":
+		body = minimalTemplate
+	default:
+		die("unknown template %q (available: shell, gui, minimal)", tmpl)
+	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		die("cannot create directory %s: %v", dir, err)
 	}
@@ -222,10 +356,10 @@ func cmdNew(dir string) {
 	if _, err := os.Stat(target); err == nil {
 		die("%s already exists", target)
 	}
-	if err := os.WriteFile(target, []byte(starterTemplate), 0644); err != nil {
+	if err := os.WriteFile(target, []byte(body), 0644); err != nil {
 		die("cannot write %s: %v", target, err)
 	}
-	fmt.Printf("[orbis] created %s\n", target)
+	fmt.Printf("[orbis] created %s (template: %s)\n", target, tmpl)
 	fmt.Printf("[orbis] run: orbis run %s\n", target)
 }
 
