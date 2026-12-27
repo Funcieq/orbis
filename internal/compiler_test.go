@@ -611,3 +611,39 @@ fn main(): void {
 		t.Fatalf("expected first temporary GC arg to be rooted before second allocation\nIR:\n%s", ir)
 	}
 }
+
+func TestMatchResultDestructuring(t *testing.T) {
+	src := `
+module test
+fn safe_div(a: i32, b: i32): Result<i32, string> {
+	if b == 0 {
+		return Err("div0")
+	}
+	return Ok(a / b)
+}
+
+@entry
+fn main(): void {
+	match safe_div(10, 2) {
+		Ok(v) => {
+			let x = v + 1
+		}
+		Err(e) => {
+			let msg = e
+		}
+	}
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"loadub",
+		"ceqw",
+		"@match_arm.",
+		"@match_next.",
+		"@match_end.",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in Result match IR\nIR:\n%s", want, ir)
+		}
+	}
+}
