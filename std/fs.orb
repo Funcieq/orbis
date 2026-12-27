@@ -1,33 +1,111 @@
 module fs
 
-@nogc
-@extern("orbis_fs_exists")
-fn exists(name: string): bool
+import str
 
-@nogc
-@extern("orbis_fs_touch")
-fn touch(name: string): bool
+class RamFile {
+    name: string
+    content: string
+}
 
-@nogc
-@extern("orbis_fs_write")
-fn write(name: string, content: string): bool
+class RamFS {
+    files: List<RamFile>
 
-@nogc
-@extern("orbis_fs_read")
-fn read(name: string): string
+    fn init(self): void {
+        self.files = new List<RamFile>()
+        self.write("readme.txt", "Welcome to Orbis pure-Orbis ramfs!\nTry: touch, write, cat, rm, ls")
+    }
 
-@nogc
-@extern("orbis_fs_remove")
-fn remove(name: string): bool
+    fn count(self): u64 {
+        return self.files.len()
+    }
 
-@nogc
-@extern("orbis_fs_count")
-fn count(): u64
+    fn find_index(self, name: string): i32 {
+        let n = self.files.len()
+        var i: u64 = 0
+        while i < n {
+            let f = self.files.get(i)
+            if f.name == name {
+                return i as i32
+            }
+            i += 1
+        }
+        return -1
+    }
 
-@nogc
-@extern("orbis_fs_name_at")
-fn name_at(idx: u64): string
+    fn exists(self, name: string): bool {
+        return self.find_index(name) >= 0
+    }
 
-@nogc
-@extern("orbis_fs_size_at")
-fn size_at(idx: u64): u64
+    fn touch(self, name: string): bool {
+        if str.len(name) == 0 {
+            return false
+        }
+        if self.exists(name) {
+            return true
+        }
+        let f = new RamFile()
+        f.name = name
+        f.content = ""
+        self.files.push(f)
+        return true
+    }
+
+    fn write(self, name: string, content: string): bool {
+        if str.len(name) == 0 {
+            return false
+        }
+        let idx = self.find_index(name)
+        if idx >= 0 {
+            let f = self.files.get(idx as u64)
+            f.content = content
+            return true
+        }
+        let f = new RamFile()
+        f.name = name
+        f.content = content
+        self.files.push(f)
+        return true
+    }
+
+    fn read(self, name: string): string {
+        let idx = self.find_index(name)
+        if idx < 0 {
+            return ""
+        }
+        return self.files.get(idx as u64).content
+    }
+
+    fn remove(self, name: string): bool {
+        let idx = self.find_index(name)
+        if idx < 0 {
+            return false
+        }
+        let last = self.files.len() - 1
+        let target = idx as u64
+        if target != last {
+            self.files.set(target, self.files.get(last))
+        }
+        self.files.pop()
+        return true
+    }
+
+    fn name_at(self, idx: u64): string {
+        if idx >= self.files.len() {
+            return ""
+        }
+        return self.files.get(idx).name
+    }
+
+    fn size_at(self, idx: u64): u64 {
+        if idx >= self.files.len() {
+            return 0
+        }
+        return str.len(self.files.get(idx).content)
+    }
+}
+
+fn new_ramfs(): RamFS {
+    let rfs = new RamFS()
+    rfs.init()
+    return rfs
+}

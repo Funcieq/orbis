@@ -153,20 +153,20 @@ fn print_help(): void {
     console.set_color(fg, bg)
 }
 
-fn list_files(): void {
-    let n = fs.count()
+fn list_files(rfs: RamFS): void {
+    let n = rfs.count()
     if n == 0 {
         console.println("(empty)")
         return
     }
     var i: u64 = 0
     while i < n {
-        console.println("  " + fs.name_at(i) + "  (" + fmt.u64(fs.size_at(i)) + " B)")
+        console.println("  " + rfs.name_at(i) + "  (" + fmt.u64(rfs.size_at(i)) + " B)")
         i += 1
     }
 }
 
-fn handle_write_cmd(rest: string): void {
+fn handle_write_cmd(rfs: RamFS, rest: string): void {
     let total = str.len(rest)
     var sp: u64 = 0
     while sp < total && str.char_at(rest, sp) != 32 {
@@ -178,7 +178,7 @@ fn handle_write_cmd(rest: string): void {
     }
     let name = str.substr(rest, 0, sp)
     let content = str.substr(rest, sp + 1, total - sp - 1)
-    if fs.write(name, content) {
+    if rfs.write(name, content) {
         console.println("Wrote " + name)
     } else {
         console.println("Failed to write " + name)
@@ -219,6 +219,7 @@ fn run_shell(): void {
     let fg = fb.rgb(229, 229, 229)
     let accent = fb.rgb(56, 189, 248)
     let warn = fb.rgb(250, 204, 21)
+    let rfs = fs.new_ramfs()
 
     console.println("")
     console.println("Type 'help' for commands. Use Up/Down arrows for history.")
@@ -280,7 +281,7 @@ fn run_shell(): void {
                 print_disk_info()
             }
             "ls" => {
-                list_files()
+                list_files(rfs)
             }
             "clear" => {
                 console.clear()
@@ -299,23 +300,23 @@ fn run_shell(): void {
                     console.println(str.substr(cmd, 5, str.len(cmd) - 5))
                 } else if str.starts_with(cmd, "touch ") {
                     let name = str.substr(cmd, 6, str.len(cmd) - 6)
-                    if fs.touch(name) {
+                    if rfs.touch(name) {
                         console.println("Created " + name)
                     } else {
                         console.println("Failed to create " + name)
                     }
                 } else if str.starts_with(cmd, "write ") {
-                    handle_write_cmd(str.substr(cmd, 6, str.len(cmd) - 6))
+                    handle_write_cmd(rfs, str.substr(cmd, 6, str.len(cmd) - 6))
                 } else if str.starts_with(cmd, "cat ") {
                     let name = str.substr(cmd, 4, str.len(cmd) - 4)
-                    if fs.exists(name) {
-                        console.println(fs.read(name))
+                    if rfs.exists(name) {
+                        console.println(rfs.read(name))
                     } else {
                         console.println("File not found: " + name)
                     }
                 } else if str.starts_with(cmd, "rm ") {
                     let name = str.substr(cmd, 3, str.len(cmd) - 3)
-                    if fs.remove(name) {
+                    if rfs.remove(name) {
                         console.println("Removed " + name)
                     } else {
                         console.println("File not found: " + name)
@@ -330,7 +331,6 @@ fn run_shell(): void {
     }
 }
 
-@nogc
 @nogc
 fn orb_kthread_worker(arg: *u8): i64 {
     let val = arg as u64
