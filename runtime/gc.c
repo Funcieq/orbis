@@ -320,3 +320,26 @@ void *orbis_array_alloc(uint64_t len, uint64_t elem_size, uint64_t elem_is_gc) {
     }
     return payload;
 }
+
+void *orbis_array_slice(const void *src, uint64_t start, uint64_t end) {
+    if (!src) {
+        gc_abort("slice on null array");
+    }
+    const uint64_t *meta = (const uint64_t *)src;
+    uint64_t len = meta[0];
+    uint64_t elem_size = meta[1];
+    if (start > end || end > len) {
+        gc_abort("slice bounds out of range");
+    }
+    const GcHeader *src_hdr = ((const GcHeader *)src) - 1;
+    uint64_t is_gc = (src_hdr->flags & GC_FLAG_ARRAY_GC) ? 1ULL : 0ULL;
+    uint64_t new_len = end - start;
+    void *dst = orbis_array_alloc(new_len, elem_size, is_gc);
+    uint64_t copy_bytes = new_len * elem_size;
+    const uint8_t *src_data = (const uint8_t *)(meta + 2) + start * elem_size;
+    uint8_t *dst_data = (uint8_t *)(((uint64_t *)dst) + 2);
+    for (uint64_t i = 0; i < copy_bytes; i++) {
+        dst_data[i] = src_data[i];
+    }
+    return dst;
+}
