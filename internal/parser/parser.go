@@ -226,6 +226,39 @@ func (p *Parser) parseType() (*ast.TypeRef, error) {
 		}
 		return &ast.TypeRef{IsPtr: true, Volatile: vol, Elem: elem, Pos: t.Pos}, nil
 	}
+	if t.Kind == lexer.Fn {
+		p.advance()
+		if _, err := p.expect(lexer.LParen); err != nil {
+			return nil, err
+		}
+		var paramTypes []*ast.TypeRef
+		if p.cur().Kind != lexer.RParen {
+			for {
+				pt, err := p.parseType()
+				if err != nil {
+					return nil, err
+				}
+				paramTypes = append(paramTypes, pt)
+				if p.cur().Kind != lexer.Comma {
+					break
+				}
+				p.advance()
+			}
+		}
+		if _, err := p.expect(lexer.RParen); err != nil {
+			return nil, err
+		}
+		var retType *ast.TypeRef
+		if p.cur().Kind == lexer.Colon {
+			p.advance()
+			var err error
+			retType, err = p.parseType()
+			if err != nil {
+				return nil, err
+			}
+		}
+		return &ast.TypeRef{IsFunc: true, ParamTypes: paramTypes, RetType: retType, Pos: t.Pos}, nil
+	}
 	if t.Kind == lexer.Ident {
 		p.advance()
 		typeArgs, err := p.parseTypeArgs()

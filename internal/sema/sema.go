@@ -22,22 +22,25 @@ const (
 	KindResult
 	KindArray
 	KindList
+	KindFunc
 )
 
 // Type is a resolved semantic type.
 type Type struct {
-	Kind     TypeKind
-	Name     string
-	Size     int
-	Align    int
-	Signed   bool
-	Volatile bool
-	Elem     *Type
+	Kind       TypeKind
+	Name       string
+	Size       int
+	Align      int
+	Signed     bool
+	Volatile   bool
+	Elem       *Type
 	Fields     []FieldInfo
 	Methods    map[string]*FuncInfo
 	EnumValues map[string]uint64
 	OkType     *Type
 	ErrType    *Type
+	FuncParams []*Type
+	FuncRet    *Type
 	Packed     bool
 }
 
@@ -60,7 +63,7 @@ func (t *Type) IsInteger() bool {
 
 // IsPointerLike reports whether values of this type are pointers, strings, or classes.
 func (t *Type) IsPointerLike() bool {
-	return t != nil && (t.Kind == KindPtr || t.Kind == KindString || t.Kind == KindClass || t.Kind == KindResult || t.Kind == KindArray || t.Kind == KindList)
+	return t != nil && (t.Kind == KindPtr || t.Kind == KindString || t.Kind == KindClass || t.Kind == KindResult || t.Kind == KindArray || t.Kind == KindList || t.Kind == KindFunc)
 }
 
 func (t *Type) FieldByName(name string) (FieldInfo, bool) {
@@ -89,6 +92,16 @@ func (t *Type) Equal(other *Type) bool {
 		return t.Size == other.Size && t.Signed == other.Signed
 	case KindStruct, KindClass, KindEnum, KindResult:
 		return t.Name == other.Name
+	case KindFunc:
+		if len(t.FuncParams) != len(other.FuncParams) {
+			return false
+		}
+		for i := range t.FuncParams {
+			if !t.FuncParams[i].Equal(other.FuncParams[i]) {
+				return false
+			}
+		}
+		return t.FuncRet.Equal(other.FuncRet)
 	default:
 		return true
 	}
@@ -97,6 +110,16 @@ func (t *Type) Equal(other *Type) bool {
 func (t *Type) String() string {
 	if t == nil {
 		return "void"
+	}
+	if t.Kind == KindFunc {
+		s := "fn("
+		for i, p := range t.FuncParams {
+			if i > 0 {
+				s += ", "
+			}
+			s += p.String()
+		}
+		return s + "): " + t.FuncRet.String()
 	}
 	if t.Kind == KindArray {
 		return "[]" + t.Elem.String()
@@ -694,6 +717,32 @@ func (c *Checker) resolveType(ref *ast.TypeRef) (*Type, error) {
 	if ref == nil {
 		return VoidType, nil
 	}
+	if ref.IsFunc {
+		params := make([]*Type, len(ref.ParamTypes))
+		for i, pt := range ref.ParamTypes {
+			rt, err := c.resolveType(pt)
+			if err != nil {
+				return nil, err
+			}
+			params[i] = rt
+		}
+		ret := VoidType
+		if ref.RetType != nil {
+			var err error
+			ret, err = c.resolveType(ref.RetType)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return &Type{
+			Kind:       KindFunc,
+			Name:       ref.String(),
+			Size:       8,
+			Align:      8,
+			FuncParams: params,
+			FuncRet:    ret,
+		}, nil
+	}
 	if ref.IsSlice {
 		elem, err := c.resolveType(ref.Elem)
 		if err != nil {
@@ -1225,6 +1274,15 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 		if v, ok := c.lookupVar(e.Name); ok {
 			return v.typ, nil
 		}
+		if fn, ok := c.out.Funcs[e.Name]; ok {
+			return &Type{
+				Kind:       KindFunc,
+				Size:       8,
+				Align:      8,
+				FuncParams: fn.Params,
+				FuncRet:    fn.Ret,
+			}, nil
+		}
 		return nil, fmt.Errorf("%s: undefined variable %q", e.Pos, e.Name)
 
 	case *ast.ResultExpr:
@@ -1358,6 +1416,21 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 	case *ast.CallExpr:
 		switch callee := e.Callee.(type) {
 		case *ast.Ident:
+			if v, isVar := c.lookupVar(callee.Name); isVar && v.typ.Kind == KindFunc && len(e.TypeArgs) == 0 {
+				if len(e.Args) != len(v.typ.FuncParams) {
+					return nil, fmt.Errorf("%s: function pointer %q expects %d args, got %d", e.Pos, callee.Name, len(v.typ.FuncParams), len(e.Args))
+				}
+				for i, arg := range e.Args {
+					at, err := c.checkExpr(arg)
+					if err != nil {
+						return nil, err
+					}
+					if !c.isAssignable(v.typ.FuncParams[i], at, arg) {
+						return nil, fmt.Errorf("%s: argument %d of %q: expected %s, got %s", arg.GetPos(), i+1, callee.Name, v.typ.FuncParams[i], at)
+					}
+				}
+				return v.typ.FuncRet, nil
+			}
 			var fn *FuncInfo
 			var ok bool
 			if len(e.TypeArgs) > 0 {

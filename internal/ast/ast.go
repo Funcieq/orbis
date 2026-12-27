@@ -19,18 +19,37 @@ type Attr struct {
 
 // TypeRef is a syntactic type reference.
 type TypeRef struct {
-	Name     string
-	TypeArgs []*TypeRef
-	IsPtr    bool
-	IsSlice  bool
-	Volatile bool
-	Elem     *TypeRef
-	Pos      lexer.Pos
+	Name       string
+	TypeArgs   []*TypeRef
+	IsPtr      bool
+	IsSlice    bool
+	IsFunc     bool
+	ParamTypes []*TypeRef
+	RetType    *TypeRef
+	Volatile   bool
+	Elem       *TypeRef
+	Pos        lexer.Pos
 }
 
 func (t *TypeRef) String() string {
 	if t == nil {
 		return "void"
+	}
+	if t.IsFunc {
+		s := "fn("
+		for i, p := range t.ParamTypes {
+			if i > 0 {
+				s += ", "
+			}
+			s += p.String()
+		}
+		s += "): "
+		if t.RetType != nil {
+			s += t.RetType.String()
+		} else {
+			s += "void"
+		}
+		return s
 	}
 	if t.IsSlice {
 		return "[]" + t.Elem.String()

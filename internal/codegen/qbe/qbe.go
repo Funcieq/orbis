@@ -74,7 +74,7 @@ func qbeType(t *sema.Type) string {
 			return "l"
 		}
 		return "w"
-	case sema.KindString, sema.KindPtr, sema.KindClass:
+	case sema.KindString, sema.KindPtr, sema.KindClass, sema.KindFunc:
 		return "l"
 	default:
 		return "l"
@@ -1073,10 +1073,15 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		}
 		return acc, nil
 	case *ast.Ident:
-		slot := e.locals[ex.Name]
-		t := e.tmp()
-		e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", t, qbeType(slot.typ), qbeLoadOp(slot.typ), slot.addr))
-		return t, nil
+		if slot, ok := e.locals[ex.Name]; ok {
+			t := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", t, qbeType(slot.typ), qbeLoadOp(slot.typ), slot.addr))
+			return t, nil
+		}
+		if fn, ok := e.cf.Funcs[ex.Name]; ok {
+			return "$" + fn.Symbol, nil
+		}
+		return "", fmt.Errorf("undefined identifier %q", ex.Name)
 
 	case *ast.ArrayLit:
 		arrType := e.cf.ExprTypes[ex]
@@ -1305,6 +1310,21 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 			return t, nil
 		}
 		id := ex.Callee.(*ast.Ident)
+		if slot, isVar := e.locals[id.Name]; isVar && slot.typ.Kind == sema.KindFunc {
+			fnPtr := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", fnPtr, slot.addr))
+			argParts, err := e.emitRootedCallArgs(ex.Args, slot.typ.FuncParams)
+			if err != nil {
+				return "", err
+			}
+			if slot.typ.FuncRet.Kind == sema.KindVoid {
+				e.out.WriteString(fmt.Sprintf("\tcall %s(%s)\n", fnPtr, strings.Join(argParts, ", ")))
+				return "", nil
+			}
+			t := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =%s call %s(%s)\n", t, qbeType(slot.typ.FuncRet), fnPtr, strings.Join(argParts, ", ")))
+			return t, nil
+		}
 		fn := e.cf.Funcs[id.Name]
 		argParts, err := e.emitRootedCallArgs(ex.Args, fn.Params)
 		if err != nil {

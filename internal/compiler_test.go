@@ -731,3 +731,54 @@ fn neg_cmp(a: i64, b: i64): bool {
 		}
 	}
 }
+
+func TestFunctionPointers(t *testing.T) {
+	src := `
+module test
+@nogc
+fn add(a: i32, b: i32): i32 {
+	return a + b
+}
+
+@nogc
+fn apply(cb: fn(i32, i32): i32, x: i32, y: i32): i32 {
+	return cb(x, y)
+}
+
+@nogc
+fn run(): i32 {
+	let f: fn(i32, i32): i32 = add
+	return apply(f, 2, 3)
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"storel $add,",
+		"call %t",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in function pointer IR\nIR:\n%s", want, ir)
+		}
+	}
+
+	badSrc := `
+module test
+@nogc
+fn wrong(a: u64): u64 {
+	return a
+}
+
+@nogc
+fn run(): i32 {
+	let f: fn(i32): i32 = wrong
+	return f(1)
+}
+`
+	file, err := parser.Parse(badSrc)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if _, err := sema.Check(file); err == nil {
+		t.Fatalf("expected type mismatch error assigning wrong function signature")
+	}
+}
