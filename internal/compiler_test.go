@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Funcieq/orbis/internal/codegen/qbe"
+	"github.com/Funcieq/orbis/internal/loader"
 	"github.com/Funcieq/orbis/internal/parser"
 	"github.com/Funcieq/orbis/internal/sema"
 )
@@ -199,5 +200,29 @@ fn bad(f: Foo): void {
 	}
 	if !strings.Contains(err.Error(), "@nogc") {
 		t.Fatalf("expected error to mention @nogc, got: %v", err)
+	}
+}
+
+func TestStdlibImportLoader(t *testing.T) {
+	file, err := loader.Load("../examples/hello/kernel.orb", []string{"../std"})
+	if err != nil {
+		t.Fatalf("loader failed: %v", err)
+	}
+	checked, err := sema.Check(file)
+	if err != nil {
+		t.Fatalf("sema failed: %v", err)
+	}
+	ir, err := qbe.Emit(checked)
+	if err != nil {
+		t.Fatalf("codegen failed: %v", err)
+	}
+	for _, want := range []string{
+		"call $serial_writeln(",
+		"call $orbis_fb_clear(",
+		"call $orbis_gc_collect()",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in IR from stdlib-imported kernel\nIR:\n%s", want, ir)
+		}
 	}
 }
