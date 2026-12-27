@@ -34,33 +34,91 @@ fn zero_page(addr: u64): void {
     }
 }
 
+class ElfImage {
+    entry: u64
+    is_pie: bool
+    phnum: u64
+    segments: u64
+    load_bytes: u64
+    pages: u64
+}
+
 @nogc
-fn validate(data: *u8, size: u64): bool {
+fn validate_reason(data: *u8, size: u64): string {
     let base = data as u64
     if base == 0 || size < 64 {
-        return false
+        return "image too small for ELF64 header"
     }
     // ELF magic: "\x7FELF" little-endian
     if rd32(base, 0) != 0x464C457F {
-        return false
+        return "invalid ELF magic"
     }
     // ELFCLASS64 (2) and ELFDATA2LSB (1)
-    if rd8(base, 4) != 2 || rd8(base, 5) != 1 {
-        return false
+    if rd8(base, 4) != 2 {
+        return "only 64-bit ELF (ELFCLASS64) is supported"
+    }
+    if rd8(base, 5) != 1 {
+        return "only little-endian ELF is supported"
     }
     let e_type = rd16(base, 16)
     let e_machine = rd16(base, 18)
     // ET_EXEC (2) or ET_DYN (3), EM_X86_64 (62)
-    if (e_type != 2 && e_type != 3) || e_machine != 62 {
-        return false
+    if e_type != 2 && e_type != 3 {
+        return "unsupported ELF type (expected ET_EXEC or ET_DYN)"
+    }
+    if e_machine != 62 {
+        return "unsupported architecture (expected x86_64)"
     }
     let e_phoff = rd64(base, 32)
     let e_phentsize = rd16(base, 54)
     let e_phnum = rd16(base, 56)
-    if e_phoff + e_phnum * e_phentsize > size {
-        return false
+    if e_phentsize < 56 || e_phnum == 0 {
+        return "invalid ELF program header table"
     }
-    return true
+    if e_phoff + e_phnum * e_phentsize > size {
+        return "ELF program header table exceeds file size"
+    }
+    return ""
+}
+
+fn inspect(data: *u8, size: u64): Result<ElfImage, string> {
+    let err = validate_reason(data, size)
+    if err != "" {
+        return Err(err)
+    }
+    let base = data as u64
+    let img = new ElfImage()
+    img.entry = rd64(base, 24)
+    img.is_pie = rd16(base, 16) == 3
+    img.phnum = rd16(base, 56)
+    img.segments = 0
+    img.load_bytes = 0
+    img.pages = 0
+
+    let e_phoff = rd64(base, 32)
+    let e_phentsize = rd16(base, 54)
+    let page_mask: u64 = 0xFFFFFFFFFFFFF000
+    var i: u64 = 0
+    while i < img.phnum {
+        let ph = base + e_phoff + i * e_phentsize
+        let p_type = rd32(ph, 0)
+        let p_vaddr = rd64(ph, 16)
+        let p_memsz = rd64(ph, 40)
+        if p_type == 1 && p_memsz > 0 {
+            img.segments += 1
+            img.load_bytes += p_memsz
+            let page_start = p_vaddr & page_mask
+            let page_end = (p_vaddr + p_memsz + 4095) & page_mask
+            img.pages += (page_end - page_start) / 4096
+        }
+        i += 1
+    }
+    return Ok(img)
+}
+
+@nogc
+fn validate(data: *u8, size: u64): bool {
+    return validate_reason(data, size) == ""
 }
 
 @nogc
@@ -89,6 +147,7 @@ fn load_in(cr3_phys: u64, data: *u8, size: u64, out_entry: *u64): bool {
     while i < e_phnum {
         let ph = base + e_phoff + i * e_phentsize
         let p_type = rd32(ph, 0)
+        let p_flags = rd32(ph, 4)
         let p_offset = rd64(ph, 8)
         let p_vaddr = rd64(ph, 16)
         let p_filesz = rd64(ph, 32)
@@ -96,11 +155,17 @@ fn load_in(cr3_phys: u64, data: *u8, size: u64, out_entry: *u64): bool {
 
         // PT_LOAD == 1
         if p_type == 1 && p_memsz != 0 {
-            if p_offset + p_filesz > size {
+            if p_filesz > p_memsz || p_offset + p_filesz > size {
                 return false
             }
-            if p_vaddr >= user_max || p_vaddr + p_memsz > user_max {
+            if p_vaddr >= user_max || p_vaddr + p_memsz > user_max || p_vaddr + p_memsz < p_vaddr {
                 return false
+            }
+
+            // Always allow user read/exec; add write flag when PF_W (0x2) is set.
+            var map_flags = vmm.flag_user()
+            if (p_flags & 2) != 0 {
+                map_flags = map_flags | vmm.flag_write()
             }
 
             let page_start = p_vaddr & page_mask
@@ -114,7 +179,7 @@ fn load_in(cr3_phys: u64, data: *u8, size: u64, out_entry: *u64): bool {
                     if phys == 0 {
                         return false
                     }
-                    if !vmm.map_in(cr3_phys, va, phys, vmm.flag_user() | vmm.flag_write()) {
+                    if !vmm.map_in(cr3_phys, va, phys, map_flags) {
                         mem.free_page(phys)
                         return false
                     }
@@ -140,6 +205,18 @@ fn load_in(cr3_phys: u64, data: *u8, size: u64, out_entry: *u64): bool {
 
     *out_entry = e_entry
     return true
+}
+
+fn load_space(cr3_phys: u64, data: *u8, size: u64): Result<u64, string> {
+    let reason = validate_reason(data, size)
+    if reason != "" {
+        return Err(reason)
+    }
+    var entry_addr: u64 = 0
+    if !load_in(cr3_phys, data, size, &entry_addr) {
+        return Err("failed to map ELF64 PT_LOAD segments")
+    }
+    return Ok(entry_addr)
 }
 
 @nogc
