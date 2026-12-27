@@ -1,0 +1,13 @@
+module time
+
+@nogc
+@extern("orbis_timer_ticks")
+fn ticks(): u64
+
+@nogc
+@extern("orbis_timer_uptime_ms")
+fn uptime_ms(): u64
+
+@nogc
+@extern("orbis_timer_sleep_ms")
+fn sleep_ms(ms: u64): void
