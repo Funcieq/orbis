@@ -229,7 +229,22 @@ static void tss_install(void) {
     gdt[6] = high;
 }
 
+static void enable_sse(void) {
+    /* SSE/SSE2 is architectural on x86_64; QBE may emit XMM moves when spilling regs. */
+    uint64_t cr0, cr4;
+    __asm__ volatile ("movq %%cr0, %0" : "=r"(cr0));
+    cr0 &= ~(1ULL << 2); /* Clear EM */
+    cr0 |= (1ULL << 1);  /* Set MP */
+    __asm__ volatile ("movq %0, %%cr0" : : "r"(cr0));
+
+    __asm__ volatile ("movq %%cr4, %0" : "=r"(cr4));
+    cr4 |= (1ULL << 9);  /* Set OSFXSR */
+    cr4 |= (1ULL << 10); /* Set OSXMMEXCPT */
+    __asm__ volatile ("movq %0, %%cr4" : : "r"(cr4));
+}
+
 void orbis_interrupts_init(void) {
+    enable_sse();
     tss_install();
 
     struct gdt_ptr gdtr = {
@@ -258,6 +273,7 @@ void orbis_interrupts_init(void) {
 }
 
 void orbis_interrupts_init_ap(void) {
+    enable_sse();
     struct gdt_ptr gdtr = {
         .limit = (uint16_t)(sizeof(gdt) - 1),
         .base = (uint64_t)&gdt[0],
