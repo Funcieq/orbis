@@ -180,6 +180,11 @@ class Canvas {
     }
 
     @nogc
+    fn display_rect(self, x: i32, y: i32, w: i32, h: i32): void {
+        fb.blit_rect(self.buf as *u32, self.width as u32, self.height as u32, x, y, w, h)
+    }
+
+    @nogc
     fn destroy(self): void {
         if self.back_phys != 0 {
             var i: u64 = 0

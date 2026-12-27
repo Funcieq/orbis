@@ -21,6 +21,10 @@ fn fill_rect(x: u32, y: u32, w: u32, h: u32, rgb: u32): void
 fn blit(src: *u32, w: u32, h: u32): void
 
 @nogc
+@extern("orbis_fb_blit_rect")
+fn blit_rect(src: *u32, src_w: u32, src_h: u32, x: i32, y: i32, w: i32, h: i32): void
+
+@nogc
 fn rgb(r: u32, g: u32, b: u32): u32 {
     return ((r << 16) | (g << 8) | b) as u32
 }

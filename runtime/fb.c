@@ -60,6 +60,34 @@ void orbis_fb_blit(const uint32_t *src, uint32_t w, uint32_t h) {
     }
 }
 
+void orbis_fb_blit_rect(const uint32_t *src, uint32_t src_w, uint32_t src_h, int32_t x, int32_t y, int32_t w, int32_t h) {
+    if (!active_fb || active_fb->bpp != 32 || !active_fb->address || !src || w <= 0 || h <= 0) {
+        return;
+    }
+    int32_t fw = (int32_t)active_fb->width;
+    int32_t fh = (int32_t)active_fb->height;
+    int32_t max_w = ((int32_t)src_w < fw) ? (int32_t)src_w : fw;
+    int32_t max_h = ((int32_t)src_h < fh) ? (int32_t)src_h : fh;
+
+    int32_t x0 = (x < 0) ? 0 : x;
+    int32_t y0 = (y < 0) ? 0 : y;
+    int32_t x1 = (x + w > max_w) ? max_w : (x + w);
+    int32_t y1 = (y + h > max_h) ? max_h : (y + h);
+    if (x0 >= x1 || y0 >= y1) {
+        return;
+    }
+
+    uint64_t pitch = active_fb->pitch;
+    uint8_t *base = (uint8_t *)active_fb->address;
+    for (int32_t row = y0; row < y1; row++) {
+        uint32_t *dst_line = (uint32_t *)(base + (uint64_t)row * pitch);
+        const uint32_t *src_line = src + (uint64_t)row * src_w;
+        for (int32_t col = x0; col < x1; col++) {
+            dst_line[col] = src_line[col];
+        }
+    }
+}
+
 void orbis_fb_scroll_up(uint32_t pixels, uint32_t bg_rgb) {
     if (!active_fb || active_fb->bpp != 32 || !active_fb->address) {
         return;
