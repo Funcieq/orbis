@@ -1,0 +1,41 @@
+module kthread
+
+@nogc
+@extern("orbis_sched_yield")
+fn yield(): void
+
+@nogc
+@extern("orbis_sched_current_id")
+fn current_id(): u64
+
+@nogc
+@extern("orbis_sched_task_count")
+fn count(): u64
+
+@nogc
+@extern("orbis_kthread_exit")
+fn exit(code: u64): void
+
+@nogc
+@extern("orbis_kthread_join")
+fn join(id: u64, out_code: *u64): bool
+
+@nogc
+@extern("orbis_kthread_sleep_ms")
+fn sleep_ms(ms: u64): void
+
+@nogc
+@extern("orbis_kthread_max_slots")
+fn max_slots(): u64
+
+@nogc
+@extern("orbis_kthread_id_at")
+fn id_at(slot: u64): u64
+
+@nogc
+@extern("orbis_kthread_name_at")
+fn name_at(slot: u64): string
+
+@nogc
+@extern("orbis_kthread_state_at")
+fn state_at(slot: u64): string
