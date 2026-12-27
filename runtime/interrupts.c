@@ -27,6 +27,35 @@ void orbis_set_syscall_handler(OrbisSyscallHandler handler) {
     custom_syscall_handler = handler;
 }
 
+void orbis_print_cstr(uint64_t ptr) {
+    if (!ptr) {
+        return;
+    }
+    const char *s = (const char *)ptr;
+    orbis_serial_write(s);
+    orbis_console_print(s);
+}
+
+__attribute__((weak)) uint64_t orbis_user_syscall_handler(
+    uint64_t num, uint64_t a1, uint64_t a2,
+    uint64_t a3, uint64_t a4, uint64_t a5
+) {
+    (void)a2;
+    (void)a3;
+    (void)a4;
+    (void)a5;
+    switch (num) {
+    case 1: /* Default demo SYS_WRITE(const char *msg) */
+        orbis_print_cstr(a1);
+        return 0;
+    case 2: /* Default demo SYS_EXIT(int code) */
+        orbis_usermode_return((int)a1);
+        return 0;
+    default:
+        return (uint64_t)-1;
+    }
+}
+
 struct gdt_ptr {
     uint16_t limit;
     uint64_t base;
@@ -252,19 +281,11 @@ void orbis_isr_dispatch(InterruptFrame *frame) {
             );
             return;
         }
-        switch (frame->rax) {
-        case 1: /* Default demo SYS_WRITE(const char *msg) */
-            orbis_serial_write((const char *)frame->rdi);
-            orbis_console_print((const char *)frame->rdi);
-            frame->rax = 0;
-            return;
-        case 2: /* Default demo SYS_EXIT(int code) */
-            orbis_usermode_return((int)frame->rdi);
-            return;
-        default:
-            frame->rax = (uint64_t)-1;
-            return;
-        }
+        frame->rax = orbis_user_syscall_handler(
+            frame->rax, frame->rdi, frame->rsi,
+            frame->rdx, frame->r10, frame->r8
+        );
+        return;
     }
 
     const char *name = (frame->vector < 32) ? exception_names[frame->vector] : "Unknown Exception";

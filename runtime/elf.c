@@ -128,3 +128,32 @@ int orbis_elf_load(const void *data, uint64_t size, uint64_t *out_entry) {
     *out_entry = eh->e_entry;
     return 1;
 }
+
+void orbis_elf_unload(const void *data, uint64_t size) {
+    if (!orbis_elf_validate(data, size)) {
+        return;
+    }
+    const uint8_t *bytes = (const uint8_t *)data;
+    const Elf64Ehdr *eh = (const Elf64Ehdr *)bytes;
+
+    for (uint16_t i = 0; i < eh->e_phnum; i++) {
+        const Elf64Phdr *ph = (const Elf64Phdr *)(bytes + eh->e_phoff + (uint64_t)i * eh->e_phentsize);
+        if (ph->p_type != PT_LOAD || ph->p_memsz == 0) {
+            continue;
+        }
+        if (ph->p_vaddr >= USER_ADDR_MAX || ph->p_vaddr + ph->p_memsz > USER_ADDR_MAX) {
+            continue;
+        }
+
+        uint64_t page_start = ph->p_vaddr & ~(ORBIS_PAGE_SIZE - 1);
+        uint64_t page_end = (ph->p_vaddr + ph->p_memsz + ORBIS_PAGE_SIZE - 1) & ~(ORBIS_PAGE_SIZE - 1);
+
+        for (uint64_t va = page_start; va < page_end; va += ORBIS_PAGE_SIZE) {
+            uint64_t phys = orbis_vmm_virt_to_phys(va);
+            if (phys != 0) {
+                orbis_vmm_unmap(va);
+                orbis_pmm_free_page(phys);
+            }
+        }
+    }
+}

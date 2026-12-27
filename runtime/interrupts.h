@@ -19,6 +19,9 @@ typedef uint64_t (*OrbisSyscallHandler)(uint64_t num, uint64_t a1, uint64_t a2, 
 
 void orbis_interrupts_init(void);
 void orbis_set_syscall_handler(OrbisSyscallHandler handler);
+uint64_t orbis_user_syscall_handler(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5);
+void orbis_usermode_return(int code);
+void orbis_print_cstr(uint64_t ptr);
 void orbis_isr_dispatch(InterruptFrame *frame);
 void orbis_test_div0(void);
 uint64_t orbis_timer_ticks(void);
