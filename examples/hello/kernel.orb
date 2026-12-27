@@ -1,6 +1,7 @@
 module hello
 
 import console
+import disk
 import fb
 import fmt
 import fs
@@ -108,6 +109,10 @@ fn print_help(): void {
     console.set_color(dim, bg)
     console.println("show scheduler task & switch stats")
     console.set_color(accent, bg)
+    console.print("  disk    ")
+    console.set_color(dim, bg)
+    console.println("show primary ATA PIO disk info")
+    console.set_color(accent, bg)
     console.print("  echo    ")
     console.set_color(dim, bg)
     console.println("print text back to the console")
@@ -185,6 +190,14 @@ fn pad2(v: u64): string {
     return fmt.u64(v)
 }
 
+fn print_disk_info(): void {
+    if disk.present() {
+        console.println("ATA disk: " + fmt.u64(disk.size_mib()) + " MiB (" + fmt.u64(disk.sector_count()) + " sectors)")
+    } else {
+        console.println("ATA disk: not detected")
+    }
+}
+
 fn list_pci(): void {
     let n = pci.count()
     var i: u64 = 0
@@ -251,6 +264,9 @@ fn run_shell(): void {
                 console.println("Active tasks: " + fmt.u64(sched.task_count()) +
                     ", current ID: " + fmt.u64(sched.current_id()) +
                     ", context switches: " + fmt.u64(sched.switches()))
+            }
+            "disk" => {
+                print_disk_info()
             }
             "ls" => {
                 list_files()
@@ -381,6 +397,11 @@ fn kmain(): void {
     sched.demo()
     serial.writeln("RTC: " + format_date())
     serial.writeln("PCI devices: " + fmt.u64(pci.count()))
+    if disk.present() {
+        serial.writeln("ATA disk: " + fmt.u64(disk.size_mib()) + " MiB (" + fmt.u64(disk.sector_count()) + " sectors)")
+    } else {
+        serial.writeln("ATA disk: not detected")
+    }
 
     run_shell()
 }
