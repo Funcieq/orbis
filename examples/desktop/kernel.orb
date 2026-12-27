@@ -1,5 +1,6 @@
 module nova_os
 
+import canvas
 import console
 import disk
 import fat32
@@ -200,6 +201,56 @@ fn show_sysmon(): void {
     console.println("")
 }
 
+fn show_gui_demo(): void {
+    let c = canvas.create()
+    if !c.valid() {
+        console.println("GUI: out of memory for double buffer")
+        return
+    }
+    defer c.destroy()
+
+    let desktop = fb.rgb(15, 23, 42)
+    let win_bg = fb.rgb(24, 34, 53)
+    let win_bar = fb.rgb(30, 41, 59)
+    let border = fb.rgb(56, 189, 248)
+    let brush = fb.rgb(74, 222, 128)
+    let cursor_col = fb.rgb(255, 255, 255)
+
+    // Render base desktop + window once into a persistent layer using direct draw.
+    let w = c.width
+    let h = c.height
+    let wx = w / 8
+    let wy = h / 8
+    let ww = (w * 3) / 4
+    let wh = (h * 3) / 4
+
+    c.clear(desktop)
+    c.draw_window(wx, wy, ww, wh, 26, win_bg, win_bar, border)
+    c.draw_circle(wx + ww - 60, wy + wh - 60, 28, fb.rgb(56, 189, 248))
+    c.display()
+
+    var last_x = mouse.x()
+    var last_y = mouse.y()
+
+    // Loop until right-click exits back to the shell.
+    while !mouse.right() {
+        let mx = mouse.x()
+        let my = mouse.y()
+        if mouse.left() {
+            c.fill_circle(mx, my, 4, brush)
+        }
+        // Copy scene + cursor via blit (redraw cursor area simply using full canvas).
+        if mx != last_x || my != last_y || mouse.left() {
+            c.display()
+            fb.fill_rect(mx as u32, my as u32, 8, 8, cursor_col)
+            last_x = mx
+            last_y = my
+        }
+        time.sleep_ms(16)
+    }
+    show_banner()
+}
+
 fn show_gfx_demo(): void {
     let w = fb.width() as u32
     let h = fb.height() as u32
@@ -247,6 +298,10 @@ fn show_help(): void {
     console.print("  sysmon   ")
     console.set_color(dim, bg)
     console.println("RAM/GC bars, kthreads, and SMP cores")
+    console.set_color(accent, bg)
+    console.print("  gui      ")
+    console.set_color(dim, bg)
+    console.println("double-buffered canvas + mouse demo")
     console.set_color(accent, bg)
     console.print("  gfx      ")
     console.set_color(dim, bg)
@@ -404,6 +459,7 @@ fn kmain(): void {
             "info" => { show_info() }
             "sysmon" => { show_sysmon() }
             "gfx" => { show_gfx_demo() }
+            "gui" => { show_gui_demo() }
             "mouse" => {
                 console.println("Mouse ready={mouse.ready()} pos=({mouse.x()}, {mouse.y()}) left={mouse.left()} right={mouse.right()} packets={mouse.packets()}")
             }
