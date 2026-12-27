@@ -1,0 +1,9 @@
+module input
+
+@nogc
+@extern("orbis_kbd_read_key")
+fn read_key(): u8
+
+@nogc
+@extern("orbis_kbd_read_line")
+fn read_line(): string
