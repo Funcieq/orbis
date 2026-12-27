@@ -420,6 +420,7 @@ fn kmain(): void {
     sched.demo()
     sync.demo()
     sched.preempt_demo()
+    sched.smp_demo()
     let kt_id = kthread.spawn("orb_worker", orb_kthread_worker, 41 as *u8)
     var kt_code: i64 = 0
     if kthread.join(kt_id, &kt_code) && kt_code == 42 {
