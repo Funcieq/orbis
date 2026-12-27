@@ -1,0 +1,14 @@
+#ifndef ORBIS_FB_H
+#define ORBIS_FB_H
+
+#include <stdint.h>
+
+#include "limine.h"
+
+void orbis_fb_init(const struct limine_framebuffer *fb);
+uint64_t orbis_fb_width(void);
+uint64_t orbis_fb_height(void);
+void orbis_fb_clear(uint32_t rgb);
+void orbis_fb_fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb);
+
+#endif /* ORBIS_FB_H */

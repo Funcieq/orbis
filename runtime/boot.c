@@ -1,9 +1,19 @@
+#include <stddef.h>
+
+#include "fb.h"
 #include "gc.h"
 #include "io.h"
 #include "limine.h"
 
 __attribute__((used, section(".limine_requests")))
 static volatile LIMINE_BASE_REVISION(3);
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_framebuffer_request fb_request = {
+    .id = LIMINE_FRAMEBUFFER_REQUEST_ID,
+    .revision = 0,
+    .response = NULL,
+};
 
 __attribute__((used, section(".limine_requests_start")))
 static volatile LIMINE_REQUESTS_START_MARKER;
@@ -18,6 +28,10 @@ void _start(void) {
 
     if (!LIMINE_BASE_REVISION_SUPPORTED) {
         orbis_panic("unsupported Limine base revision");
+    }
+
+    if (fb_request.response && fb_request.response->framebuffer_count > 0) {
+        orbis_fb_init(fb_request.response->framebuffers[0]);
     }
 
     orbis_gc_init();
