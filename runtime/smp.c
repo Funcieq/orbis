@@ -25,12 +25,20 @@ uint64_t orbis_smp_current_cpu(void) {
     return 0;
 }
 
+__attribute__((weak)) void orbis_user_ap_entry(uint64_t cpu_idx) {
+    (void)cpu_idx;
+    orbis_sched_ap_loop();
+}
+
 static void ap_entry(struct limine_mp_info *info) {
     uint64_t cpu_idx = info->extra_argument;
     orbis_interrupts_init_ap();
     orbis_sched_init_ap(cpu_idx);
     __atomic_add_fetch(&online_cpus, 1, __ATOMIC_SEQ_CST);
-    orbis_sched_ap_loop();
+    orbis_user_ap_entry(cpu_idx);
+    for (;;) {
+        __asm__ volatile ("cli; hlt");
+    }
 }
 
 void orbis_smp_init(const struct limine_mp_response *resp) {
