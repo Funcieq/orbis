@@ -240,3 +240,23 @@ fn is_help(s: string): bool {
 		t.Fatalf("expected string equality to call $orbis_str_eq\nIR:\n%s", ir)
 	}
 }
+
+func TestElseIfChain(t *testing.T) {
+	src := `
+module test
+@nogc
+fn classify(x: i32): i32 {
+	if x < 0 {
+		return -1
+	} else if x == 0 {
+		return 0
+	} else {
+		return 1
+	}
+}
+`
+	ir := compileIR(t, src)
+	if !strings.Contains(ir, "ret -1") && !strings.Contains(ir, "sub 0, 1") {
+		t.Fatalf("expected negated return in else-if IR\nIR:\n%s", ir)
+	}
+}
