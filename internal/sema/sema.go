@@ -126,6 +126,7 @@ var (
 	VoidType   = &Type{Kind: KindVoid, Name: "void", Size: 0, Align: 1}
 	BoolType   = &Type{Kind: KindBool, Name: "bool", Size: 1, Align: 1}
 	I32Type    = &Type{Kind: KindInt, Name: "i32", Size: 4, Align: 4, Signed: true}
+	I64Type    = &Type{Kind: KindInt, Name: "i64", Size: 8, Align: 8, Signed: true}
 	U8Type     = &Type{Kind: KindInt, Name: "u8", Size: 1, Align: 1, Signed: false}
 	U16Type    = &Type{Kind: KindInt, Name: "u16", Size: 2, Align: 2, Signed: false}
 	U32Type    = &Type{Kind: KindInt, Name: "u32", Size: 4, Align: 4, Signed: false}
@@ -202,6 +203,7 @@ func Check(file *ast.File) (*CheckedFile, error) {
 				"void":   VoidType,
 				"bool":   BoolType,
 				"i32":    I32Type,
+				"i64":    I64Type,
 				"u8":     U8Type,
 				"u16":    U16Type,
 				"u32":    U32Type,

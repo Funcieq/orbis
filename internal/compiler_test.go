@@ -711,3 +711,23 @@ fn bad(num: u64): u64 {
 		t.Fatalf("expected signature error for @syscall, got: %v", err)
 	}
 }
+
+func TestI64Type(t *testing.T) {
+	src := `
+module test
+@nogc
+fn neg_cmp(a: i64, b: i64): bool {
+	return (a / b) < 0
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"function w $neg_cmp(l %arg_a, l %arg_b)",
+		"div ",
+		"csltl ",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in i64 IR\nIR:\n%s", want, ir)
+		}
+	}
+}
