@@ -35,10 +35,8 @@ fn spawn_cycle(val: i32): void {
 
 fn stress_auto_gc(): void {
     defer console.println("GC stress loop finished (defer ran)")
-    var i: i32 = 0
-    while i < 5000 {
+    for i in 0..5000 {
         spawn_cycle(i)
-        i = i + 1
     }
 }
 
@@ -159,8 +157,7 @@ fn run_shell(): void {
             return
         } else {
             console.set_color(warn, bg)
-            console.print("Unknown command: ")
-            console.println(cmd)
+            console.println("Unknown command: " + cmd)
             console.set_color(fg, bg)
         }
     }
@@ -184,7 +181,7 @@ fn kmain(): void {
     print_mem_stats()
 
     let g = new Greeter()
-    g.msg = "Hello from Orbis managed heap!"
+    g.msg = "Hello from " + "Orbis managed heap!"
     g.announce()
 
     // Allocate 10,000 cyclic objects with zero manual gc.collect() calls.
