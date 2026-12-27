@@ -25,6 +25,10 @@ fn demo(): void
 fn preempt_demo(): void
 
 @nogc
+@extern("orbis_sched_smp_demo")
+fn smp_demo(): void
+
+@nogc
 @extern("orbis_sched_set_preempt")
 fn set_preempt(enabled: bool): void
 
