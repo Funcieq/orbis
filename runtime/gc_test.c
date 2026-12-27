@@ -57,6 +57,17 @@ int main(void) {
     assert(orbis_gc_live_bytes() == 0);
 
     orbis_gc_top = frame.prev;
-    printf("gc_test: PASS\n");
+
+    /* Automatic GC test: allocate way more than the 1 MiB heap without manual collect */
+    uint64_t cols_before = orbis_gc_collections();
+    for (int i = 0; i < 50000; i++) {
+        Node *n = (Node *)orbis_gc_alloc(sizeof(Node), &node_type);
+        n->value = (uint64_t)i;
+    }
+    assert(orbis_gc_collections() > cols_before);
+    orbis_gc_collect();
+    assert(orbis_gc_live_objects() == 0);
+
+    printf("gc_test: PASS (auto collections=%lu)\n", (unsigned long)(orbis_gc_collections() - cols_before));
     return 0;
 }
