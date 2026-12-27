@@ -1,0 +1,13 @@
+module elf
+
+@nogc
+@extern("orbis_elf_validate")
+fn validate(data: *u8, size: u64): bool
+
+@nogc
+@extern("orbis_elf_entry")
+fn entry(data: *u8, size: u64): u64
+
+@nogc
+@extern("orbis_elf_load")
+fn load(data: *u8, size: u64, out_entry: *u64): bool
