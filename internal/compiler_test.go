@@ -442,7 +442,6 @@ fn cmd_id(cmd: string): i32 {
 	for _, want := range []string{
 		"@match_arm.",
 		"@match_next.",
-		"@match_end.",
 		"call $orbis_str_eq(",
 	} {
 		if !strings.Contains(ir, want) {
@@ -780,5 +779,35 @@ fn run(): i32 {
 	}
 	if _, err := sema.Check(file); err == nil {
 		t.Fatalf("expected type mismatch error assigning wrong function signature")
+	}
+}
+
+func TestCompilerPolishQuirks(t *testing.T) {
+	// 1. Newline before *ptr = val must not parse as multiplication.
+	derefSrc := `
+module test
+@nogc
+fn write_byte(addr: u64, v: u8): void {
+	let p = addr as *u8
+	*p = v
+}
+`
+	compileIR(t, derefSrc)
+
+	// 2. Match where every arm returns must not leave an empty @match_end block.
+	matchSrc := `
+module test
+@nogc
+fn classify(x: i32): string {
+	match x {
+		1 => { return "one" }
+		2 => { return "two" }
+		_ => { return "other" }
+	}
+}
+`
+	ir := compileIR(t, matchSrc)
+	if strings.Contains(ir, "@match_end.") {
+		t.Fatalf("expected no dangling @match_end block when all arms return\nIR:\n%s", ir)
 	}
 }

@@ -745,6 +745,11 @@ func (p *Parser) parseBinary(minPrec int) (ast.Expr, error) {
 		return nil, err
 	}
 	for {
+		// Treat a leading '*' on a new line as the start of a dereference statement (*ptr = ...),
+		// not binary multiplication continuing the previous line.
+		if p.cur().Kind == lexer.Star && p.pos > 0 && p.cur().Pos.Line > p.tokens[p.pos-1].Pos.Line {
+			break
+		}
 		prec := binaryPrec(p.cur().Kind)
 		if prec < minPrec {
 			break

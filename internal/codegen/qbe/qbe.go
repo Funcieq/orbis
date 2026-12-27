@@ -743,10 +743,19 @@ func (e *emitter) emitStmt(st ast.Stmt) error {
 				allTerm = false
 				e.out.WriteString(fmt.Sprintf("\tjmp %s\n", endLbl))
 			}
-			e.out.WriteString(nextLbl + "\n")
+			if !arm.IsWildcard {
+				e.out.WriteString(nextLbl + "\n")
+			}
 		}
-		e.out.WriteString(endLbl + "\n")
-		e.curIsTerm = hasWildcard && allTerm
+		if hasWildcard && allTerm {
+			e.curIsTerm = true
+		} else {
+			if !hasWildcard {
+				e.out.WriteString(fmt.Sprintf("\tjmp %s\n", endLbl))
+			}
+			e.out.WriteString(endLbl + "\n")
+			e.curIsTerm = false
+		}
 		return nil
 
 	case *ast.ExprStmt:
