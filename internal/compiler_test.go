@@ -647,3 +647,36 @@ fn main(): void {
 		}
 	}
 }
+
+func TestStringInterpolation(t *testing.T) {
+	okSrc := `
+module test
+fn report(name: string, count: u64): string {
+	return "Hello {name}, count={count}!"
+}
+`
+	ir := compileIR(t, okSrc)
+	for _, want := range []string{
+		"call $orbis_str_from_u64(",
+		"call $orbis_str_concat(",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in interpolation IR\nIR:\n%s", want, ir)
+		}
+	}
+
+	badSrc := `
+module test
+@nogc
+fn bad(x: u64): string {
+	return "x={x}"
+}
+`
+	file, err := parser.Parse(badSrc)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if _, err := sema.Check(file); err == nil || !strings.Contains(err.Error(), "@nogc") {
+		t.Fatalf("expected @nogc error on interpolated string, got: %v", err)
+	}
+}
