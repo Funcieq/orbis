@@ -1,0 +1,25 @@
+module font
+
+@nogc
+@extern("orbis_font_default")
+fn default(): *u8
+
+@nogc
+@extern("orbis_font_compact")
+fn compact(): *u8
+
+@nogc
+@extern("orbis_font_width")
+fn width(f: *u8): i32
+
+@nogc
+@extern("orbis_font_height")
+fn height(f: *u8): i32
+
+@nogc
+@extern("orbis_font_name")
+fn name(f: *u8): string
+
+@nogc
+@extern("orbis_font_pixel")
+fn pixel(f: *u8, ch: u8, x: i32, y: i32): bool

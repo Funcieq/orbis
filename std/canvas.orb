@@ -1,7 +1,9 @@
 module canvas
 
 import fb
+import font
 import mem
+import str
 
 class Canvas {
     width: i32
@@ -172,6 +174,69 @@ class Canvas {
         }
         self.draw_line(x, y + 12, x + 4, y + 8, outline)
         self.draw_line(x + 4, y + 8, x + 11, y + 11, outline)
+    }
+
+    @nogc
+    fn draw_char(self, f: *u8, x: i32, y: i32, ch: u8, color: u32, scale: i32): void {
+        var s = scale
+        if s < 1 {
+            s = 1
+        }
+        let fw = font.width(f)
+        let fh = font.height(f)
+        var py = 0
+        while py < fh {
+            var px = 0
+            while px < fw {
+                if font.pixel(f, ch, px, py) {
+                    if s == 1 {
+                        self.set_pixel(x + px, y + py, color)
+                    } else {
+                        self.fill_rect(x + px * s, y + py * s, s, s, color)
+                    }
+                }
+                px += 1
+            }
+            py += 1
+        }
+    }
+
+    @nogc
+    fn draw_string(self, f: *u8, x: i32, y: i32, text: string, color: u32, scale: i32): void {
+        var s = scale
+        if s < 1 {
+            s = 1
+        }
+        let step_x = (font.width(f) + 1) * s
+        let step_y = (font.height(f) + 2) * s
+        var cx = x
+        var cy = y
+        let n = str.len(text)
+        var i: u64 = 0
+        while i < n {
+            let ch = str.char_at(text, i)
+            if ch == 10 { // '\n'
+                cx = x
+                cy += step_y
+            } else {
+                self.draw_char(f, cx, cy, ch, color, s)
+                cx += step_x
+            }
+            i += 1
+        }
+    }
+
+    @nogc
+    fn measure_width(self, f: *u8, text: string, scale: i32): i32 {
+        var s = scale
+        if s < 1 {
+            s = 1
+        }
+        let n = str.len(text) as i32
+        if n == 0 {
+            return 0
+        }
+        return n * (font.width(f) + 1) * s
     }
 
     @nogc
