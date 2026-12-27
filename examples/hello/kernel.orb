@@ -3,6 +3,7 @@ module hello
 import console
 import fb
 import gc
+import input
 import serial
 
 class Node {
@@ -38,6 +39,76 @@ fn stress_auto_gc(): void {
     }
 }
 
+fn print_gc_stats(): void {
+    console.print("GC collections: ")
+    console.print_u64(gc.collections())
+    console.print(", live objects: ")
+    console.print_u64(gc.live_objects())
+    console.print(", live bytes: ")
+    console.print_u64(gc.live_bytes())
+    console.println("")
+}
+
+fn run_shell(): void {
+    let bg = fb.rgb(15, 23, 42)
+    let fg = fb.rgb(226, 232, 240)
+    let accent = fb.rgb(56, 189, 248)
+    let warn = fb.rgb(250, 204, 21)
+
+    console.println("")
+    console.println("Type 'help' for available commands.")
+    serial.writeln("SHELL READY")
+
+    while true {
+        console.set_color(accent, bg)
+        console.print("orbis> ")
+        console.set_color(fg, bg)
+
+        let cmd = input.read_line()
+
+        if cmd == "" {
+            // Ignore empty line
+        } else {
+            if cmd == "help" {
+                console.println("Commands: help, ver, fb, gc, clear, halt")
+            } else {
+                if cmd == "ver" {
+                    console.println("Orbis OS v0.6 (QBE + Limine + precise shadow-stack GC)")
+                } else {
+                    if cmd == "fb" {
+                        console.print("Framebuffer: ")
+                        console.print_u64(fb.width())
+                        console.print("x")
+                        console.print_u64(fb.height())
+                        console.println("")
+                    } else {
+                        if cmd == "gc" {
+                            print_gc_stats()
+                        } else {
+                            if cmd == "clear" {
+                                console.clear()
+                                fb.fill_rect(0, 0, fb.width() as u32, 8, accent)
+                            } else {
+                                if cmd == "halt" {
+                                    console.set_color(warn, bg)
+                                    console.println("Halting system.")
+                                    serial.writeln("System halted by user.")
+                                    return
+                                } else {
+                                    console.set_color(warn, bg)
+                                    console.print("Unknown command: ")
+                                    console.println(cmd)
+                                    console.set_color(fg, bg)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @entry
 fn kmain(): void {
     let bg = fb.rgb(15, 23, 42)
@@ -49,18 +120,12 @@ fn kmain(): void {
     fb.fill_rect(0, 0, fb.width() as u32, 8, accent)
 
     console.set_color(accent, bg)
-    console.println("Orbis OS v0.5")
+    console.println("Orbis OS v0.6")
     console.set_color(fg, bg)
-    console.println("High-level console + automatic precise GC")
+    console.println("High-level console + PS/2 shell + automatic precise GC")
     console.println("")
 
-    serial.writeln("Orbis OS v0.5 booting...")
-
-    console.print("Resolution: ")
-    console.print_u64(fb.width())
-    console.print("x")
-    console.print_u64(fb.height())
-    console.println("")
+    serial.writeln("Orbis OS v0.6 booting...")
 
     let g = new Greeter()
     g.msg = "Hello from Orbis managed heap!"
@@ -68,17 +133,9 @@ fn kmain(): void {
 
     // Allocate 10,000 cyclic objects with zero manual gc.collect() calls.
     stress_auto_gc()
+    print_gc_stats()
 
-    let runs = gc.collections()
-    console.print("Automatic GC collections: ")
-    console.print_u64(runs)
-    console.println("")
-
-    serial.write("Automatic GC collections: ")
-    serial.write_u64(runs)
-    serial.write("\n")
-
-    if runs > 0 {
+    if gc.collections() > 0 {
         console.set_color(fb.rgb(74, 222, 128), bg)
         console.println("Status: AUTO GC OK")
         serial.writeln("AUTO GC OK")
@@ -87,4 +144,7 @@ fn kmain(): void {
         console.println("Status: AUTO GC FAIL")
         serial.writeln("AUTO GC FAIL")
     }
+    console.set_color(fg, bg)
+
+    run_shell()
 }
