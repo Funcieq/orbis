@@ -450,3 +450,35 @@ fn cmd_id(cmd: string): i32 {
 		}
 	}
 }
+
+func TestResultOkErrAndUnwrap(t *testing.T) {
+	src := `
+module test
+fn safe_div(a: i32, b: i32): Result<i32, string> {
+	if b == 0 {
+		return Err("division by zero")
+	}
+	return Ok(a / b)
+}
+
+@entry
+fn main(): void {
+	let r = safe_div(10, 2)
+	if r.is_ok() {
+		let v = r.unwrap()
+	}
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"data $__typeinfo_Result__i32_string",
+		"call $orbis_gc_alloc(",
+		"storeb 1,",
+		"storeb 0,",
+		"call $orbis_panic(",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in Result IR\nIR:\n%s", want, ir)
+		}
+	}
+}
