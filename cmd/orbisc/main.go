@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/Funcieq/orbis/internal/codegen/qbe"
+	"github.com/Funcieq/orbis/internal/diag"
 	"github.com/Funcieq/orbis/internal/loader"
 	"github.com/Funcieq/orbis/internal/sema"
 )
@@ -28,13 +29,13 @@ func main() {
 
 	file, err := loader.Load(inPath, searchDirs)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "orbisc: %v\n", err)
+		fmt.Fprint(os.Stderr, diag.Format(inPath, err))
 		os.Exit(1)
 	}
 
 	checked, err := sema.Check(file)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "orbisc: type error: %v\n", err)
+		fmt.Fprint(os.Stderr, diag.Format(inPath, err))
 		os.Exit(1)
 	}
 
