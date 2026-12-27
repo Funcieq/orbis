@@ -1,0 +1,29 @@
+module console
+
+@nogc
+@extern("orbis_console_init")
+fn init(): void
+
+@nogc
+@extern("orbis_console_clear")
+fn clear(): void
+
+@nogc
+@extern("orbis_console_set_color")
+fn set_color(fg: u32, bg: u32): void
+
+@nogc
+@extern("orbis_console_set_cursor")
+fn set_cursor(col: u32, row: u32): void
+
+@nogc
+@extern("orbis_console_print")
+fn print(msg: string): void
+
+@nogc
+@extern("orbis_console_println")
+fn println(msg: string): void
+
+@nogc
+@extern("orbis_console_print_u64")
+fn print_u64(val: u64): void

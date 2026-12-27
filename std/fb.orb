@@ -15,3 +15,8 @@ fn clear(rgb: u32): void
 @nogc
 @extern("orbis_fb_fill_rect")
 fn fill_rect(x: u32, y: u32, w: u32, h: u32, rgb: u32): void
+
+@nogc
+fn rgb(r: u32, g: u32, b: u32): u32 {
+    return ((r << 16) | (g << 8) | b) as u32
+}
