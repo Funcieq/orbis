@@ -20,6 +20,7 @@ import serial
 import smp
 import str
 import time
+import ui
 import vmm
 
 fn pad2(v: u64): string {
@@ -225,38 +226,81 @@ fn show_gui_demo(): void {
     let ww = (w * 3) / 4
     let wh = (h * 3) / 4
 
-    c.clear(desktop)
-    c.draw_window(wx, wy, ww, wh, 26, win_bg, win_bar, border)
     let f_big = font.default()
     let f_ui = font.compact()
-    c.draw_string(f_ui, wx + 60, wy + 9, "NovaOS Canvas  |  font8x16 + font8x8", fb.rgb(226, 232, 240), 1)
+    let btn_clear = ui.button(wx + 28, wy + wh - 46, 90, 26, "Clear", f_ui)
+    let btn_exit = ui.button(wx + 128, wy + wh - 46, 90, 26, "Exit", f_ui)
+    btn_exit.border = fb.rgb(248, 113, 113)
+    let bar_ram = ui.progress_bar(wx + 28, wy + 132, 220, 12, mem.used_bytes(), mem.total_bytes(), brush)
+    let lbl_ram = ui.label(wx + 28, wy + 120, "RAM Usage", fb.rgb(148, 163, 184), f_ui, 1)
+
+    c.clear(desktop)
+    c.draw_window(wx, wy, ww, wh, 26, win_bg, win_bar, border)
+    c.draw_string(f_ui, wx + 60, wy + 9, "NovaOS Canvas  |  std/ui + font8x16 + font8x8", fb.rgb(226, 232, 240), 1)
     c.draw_string(f_big, wx + 28, wy + 52, "Hello, Orbis!", border, 2)
-    c.draw_string(f_ui, wx + 28, wy + 98, "Left-click: draw with emerald brush\nRight-click: return to shell", fb.rgb(148, 163, 184), 1)
+    c.draw_string(f_ui, wx + 28, wy + 94, "Left-click: draw | Clear button | Exit / Right-click", fb.rgb(148, 163, 184), 1)
+    lbl_ram.draw(c)
+    bar_ram.draw(c)
+    btn_clear.draw(c, false)
+    btn_exit.draw(c, false)
     c.draw_circle(wx + ww - 60, wy + wh - 60, 28, fb.rgb(56, 189, 248))
     c.display()
 
     var last_x = mouse.x()
     var last_y = mouse.y()
+    var was_left = false
+    var last_h_clear = false
+    var last_h_exit = false
+    var running = true
     fb.fill_rect(last_x as u32, last_y as u32, 8, 8, cursor_col)
 
-    // Loop until right-click exits back to the shell using dirty-rect updates.
-    while !mouse.right() {
+    // Loop until Exit button or right-click returns to the shell using dirty-rect updates.
+    while running && !mouse.right() {
         let mx = mouse.x()
         let my = mouse.y()
+        let left = mouse.left()
         let moved = mx != last_x || my != last_y
-        let painting = mouse.left()
-        if moved || painting {
+        let h_clear = btn_clear.hovered(mx, my)
+        let h_exit = btn_exit.hovered(mx, my)
+
+        if btn_exit.clicked(mx, my, left, was_left) {
+            running = false
+        } else if btn_clear.clicked(mx, my, left, was_left) {
+            c.clear(desktop)
+            c.draw_window(wx, wy, ww, wh, 26, win_bg, win_bar, border)
+            c.draw_string(f_ui, wx + 60, wy + 9, "NovaOS Canvas  |  std/ui + font8x16 + font8x8", fb.rgb(226, 232, 240), 1)
+            c.draw_string(f_big, wx + 28, wy + 52, "Hello, Orbis!", border, 2)
+            c.draw_string(f_ui, wx + 28, wy + 94, "Left-click: draw | Clear button | Exit / Right-click", fb.rgb(148, 163, 184), 1)
+            lbl_ram.draw(c)
+            bar_ram.draw(c)
+            btn_clear.draw(c, h_clear)
+            btn_exit.draw(c, h_exit)
+            c.draw_circle(wx + ww - 60, wy + wh - 60, 28, fb.rgb(56, 189, 248))
+            c.display()
+            fb.fill_rect(mx as u32, my as u32, 8, 8, cursor_col)
+        } else if moved || left || h_clear != last_h_clear || h_exit != last_h_exit {
             if moved {
                 c.display_rect(last_x, last_y, 8, 8)
             }
-            if painting {
+            if h_clear != last_h_clear {
+                btn_clear.draw(c, h_clear)
+                c.display_rect(btn_clear.bounds.x, btn_clear.bounds.y, btn_clear.bounds.w, btn_clear.bounds.h)
+            }
+            if h_exit != last_h_exit {
+                btn_exit.draw(c, h_exit)
+                c.display_rect(btn_exit.bounds.x, btn_exit.bounds.y, btn_exit.bounds.w, btn_exit.bounds.h)
+            }
+            if left && !h_clear && !h_exit {
                 c.fill_circle(mx, my, 4, brush)
                 c.display_rect(mx - 5, my - 5, 11, 11)
             }
             fb.fill_rect(mx as u32, my as u32, 8, 8, cursor_col)
-            last_x = mx
-            last_y = my
         }
+        last_x = mx
+        last_y = my
+        was_left = left
+        last_h_clear = h_clear
+        last_h_exit = h_exit
         time.sleep_ms(10)
     }
     show_banner()
