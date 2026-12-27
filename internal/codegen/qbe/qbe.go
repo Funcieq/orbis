@@ -631,6 +631,142 @@ func (e *emitter) emitIndexAddr(ie *ast.IndexExpr) (string, *sema.Type, error) {
 	return addr, elemType, nil
 }
 
+func (e *emitter) emitListMethod(listType *sema.Type, fe *ast.FieldExpr, args []ast.Expr) (string, error) {
+	elemType := listType.Elem
+	elemSize := elemType.Size
+	isGC := 0
+	if elemType.IsGC() {
+		elemSize = 8
+		isGC = 1
+	}
+	listPtr, err := e.emitExpr(fe.Object)
+	if err != nil {
+		return "", err
+	}
+	switch fe.Field {
+	case "len":
+		t := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", t, listPtr))
+		return t, nil
+	case "clear":
+		e.out.WriteString(fmt.Sprintf("\tstorel 0, %s\n", listPtr))
+		return "", nil
+	case "push":
+		val, err := e.emitExpr(args[0])
+		if err != nil {
+			return "", err
+		}
+		lenVal := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", lenVal, listPtr))
+		capAddr := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 8\n", capAddr, listPtr))
+		capVal := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", capVal, capAddr))
+		needGrow := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =w cugel %s, %s\n", needGrow, lenVal, capVal))
+		growLbl := e.lbl("list_grow")
+		okLbl := e.lbl("list_push")
+		e.out.WriteString(fmt.Sprintf("\tjnz %s, %s, %s\n", needGrow, growLbl, okLbl))
+		e.out.WriteString(growLbl + "\n")
+		e.out.WriteString(fmt.Sprintf("\tcall $orbis_list_grow(l %s, l %d, l %d)\n", listPtr, elemSize, isGC))
+		e.out.WriteString(fmt.Sprintf("\tjmp %s\n", okLbl))
+		e.out.WriteString(okLbl + "\n")
+		dataAddr := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 16\n", dataAddr, listPtr))
+		dataPtr := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", dataPtr, dataAddr))
+		off := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l mul %s, %d\n", off, lenVal, elemSize))
+		elemBase := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 16\n", elemBase, dataPtr))
+		slot := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, %s\n", slot, elemBase, off))
+		e.out.WriteString(fmt.Sprintf("\t%s %s, %s\n", qbeStoreOp(elemType), val, slot))
+		newLen := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 1\n", newLen, lenVal))
+		e.out.WriteString(fmt.Sprintf("\tstorel %s, %s\n", newLen, listPtr))
+		return "", nil
+	case "get", "set":
+		idxVal, err := e.emitExpr(args[0])
+		if err != nil {
+			return "", err
+		}
+		idxType := e.cf.ExprTypes[args[0]]
+		idx64 := idxVal
+		if qbeType(idxType) == "w" {
+			idx64 = e.tmp()
+			if idxType.Signed {
+				e.out.WriteString(fmt.Sprintf("\t%s =l extsw %s\n", idx64, idxVal))
+			} else {
+				e.out.WriteString(fmt.Sprintf("\t%s =l extuw %s\n", idx64, idxVal))
+			}
+		}
+		lenVal := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", lenVal, listPtr))
+		cond := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =w cultl %s, %s\n", cond, idx64, lenVal))
+		okLbl := e.lbl("list_ok")
+		oobLbl := e.lbl("list_oob")
+		e.out.WriteString(fmt.Sprintf("\tjnz %s, %s, %s\n", cond, okLbl, oobLbl))
+		e.out.WriteString(oobLbl + "\n")
+		msgSym := e.internString("list index out of bounds")
+		e.out.WriteString(fmt.Sprintf("\tcall $orbis_panic(l %s)\n", msgSym))
+		e.out.WriteString(fmt.Sprintf("\tjmp %s\n", okLbl))
+		e.out.WriteString(okLbl + "\n")
+		dataAddr := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 16\n", dataAddr, listPtr))
+		dataPtr := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", dataPtr, dataAddr))
+		off := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l mul %s, %d\n", off, idx64, elemSize))
+		elemBase := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 16\n", elemBase, dataPtr))
+		slot := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, %s\n", slot, elemBase, off))
+		if fe.Field == "set" {
+			val, err := e.emitExpr(args[1])
+			if err != nil {
+				return "", err
+			}
+			e.out.WriteString(fmt.Sprintf("\t%s %s, %s\n", qbeStoreOp(elemType), val, slot))
+			return "", nil
+		}
+		out := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", out, qbeType(elemType), qbeLoadOp(elemType), slot))
+		return out, nil
+	case "pop":
+		lenVal := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", lenVal, listPtr))
+		cond := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =w cugtl %s, 0\n", cond, lenVal))
+		okLbl := e.lbl("list_pop_ok")
+		emptyLbl := e.lbl("list_pop_empty")
+		e.out.WriteString(fmt.Sprintf("\tjnz %s, %s, %s\n", cond, okLbl, emptyLbl))
+		e.out.WriteString(emptyLbl + "\n")
+		msgSym := e.internString("pop() called on empty List")
+		e.out.WriteString(fmt.Sprintf("\tcall $orbis_panic(l %s)\n", msgSym))
+		e.out.WriteString(fmt.Sprintf("\tjmp %s\n", okLbl))
+		e.out.WriteString(okLbl + "\n")
+		newLen := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l sub %s, 1\n", newLen, lenVal))
+		e.out.WriteString(fmt.Sprintf("\tstorel %s, %s\n", newLen, listPtr))
+		dataAddr := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 16\n", dataAddr, listPtr))
+		dataPtr := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", dataPtr, dataAddr))
+		off := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l mul %s, %d\n", off, newLen, elemSize))
+		elemBase := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 16\n", elemBase, dataPtr))
+		slot := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, %s\n", slot, elemBase, off))
+		out := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", out, qbeType(elemType), qbeLoadOp(elemType), slot))
+		return out, nil
+	}
+	return "", fmt.Errorf("unsupported List method %q", fe.Field)
+}
+
 func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 	switch ex := expr.(type) {
 	case *ast.IntLit:
@@ -720,6 +856,17 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 
 	case *ast.NewExpr:
 		cls := e.cf.ExprTypes[ex]
+		if cls.Kind == sema.KindList {
+			elemSize := cls.Elem.Size
+			isGC := 0
+			if cls.Elem.IsGC() {
+				elemSize = 8
+				isGC = 1
+			}
+			t := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =l call $orbis_list_new(l %d, l %d)\n", t, elemSize, isGC))
+			return t, nil
+		}
 		t := e.tmp()
 		e.out.WriteString(fmt.Sprintf("\t%s =l call $orbis_gc_alloc(l %d, l $__typeinfo_%s)\n", t, cls.Size, cls.Name))
 		return t, nil
@@ -761,6 +908,11 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		return t, nil
 
 	case *ast.CallExpr:
+		if fe, ok := ex.Callee.(*ast.FieldExpr); ok {
+			if objType, tok := e.cf.ExprTypes[fe.Object]; tok && objType.Kind == sema.KindList {
+				return e.emitListMethod(objType, fe, ex.Args)
+			}
+		}
 		if fe, ok := ex.Callee.(*ast.FieldExpr); ok {
 			if objType, tok := e.cf.ExprTypes[fe.Object]; tok && objType.Kind == sema.KindArray && fe.Field == "len" {
 				ptr, err := e.emitExpr(fe.Object)

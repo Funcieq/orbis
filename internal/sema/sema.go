@@ -21,6 +21,7 @@ const (
 	KindEnum
 	KindResult
 	KindArray
+	KindList
 )
 
 // Type is a resolved semantic type.
@@ -49,7 +50,7 @@ type FieldInfo struct {
 
 // IsGC reports whether values of this type are GC-managed heap references.
 func (t *Type) IsGC() bool {
-	return t != nil && (t.Kind == KindClass || t.Kind == KindResult || t.Kind == KindArray)
+	return t != nil && (t.Kind == KindClass || t.Kind == KindResult || t.Kind == KindArray || t.Kind == KindList)
 }
 
 // IsInteger reports whether values of this type are integer primitives.
@@ -59,7 +60,7 @@ func (t *Type) IsInteger() bool {
 
 // IsPointerLike reports whether values of this type are pointers, strings, or classes.
 func (t *Type) IsPointerLike() bool {
-	return t != nil && (t.Kind == KindPtr || t.Kind == KindString || t.Kind == KindClass || t.Kind == KindResult || t.Kind == KindArray)
+	return t != nil && (t.Kind == KindPtr || t.Kind == KindString || t.Kind == KindClass || t.Kind == KindResult || t.Kind == KindArray || t.Kind == KindList)
 }
 
 func (t *Type) FieldByName(name string) (FieldInfo, bool) {
@@ -82,7 +83,7 @@ func (t *Type) Equal(other *Type) bool {
 		return false
 	}
 	switch t.Kind {
-	case KindPtr, KindArray:
+	case KindPtr, KindArray, KindList:
 		return t.Elem.Equal(other.Elem)
 	case KindInt:
 		return t.Size == other.Size && t.Signed == other.Signed
@@ -622,6 +623,21 @@ func (c *Checker) instantiateType(name string, argRefs []*ast.TypeRef, pos lexer
 		return existing, nil
 	}
 
+	if name == "List" {
+		if len(args) != 1 {
+			return nil, fmt.Errorf("%s: List expects 1 type arg, got %d", pos, len(args))
+		}
+		t := &Type{
+			Kind:  KindList,
+			Name:  mangled,
+			Size:  8,
+			Align: 8,
+			Elem:  args[0],
+		}
+		c.out.Types[mangled] = t
+		return t, nil
+	}
+
 	if name == "Result" {
 		if len(args) != 2 {
 			return nil, fmt.Errorf("%s: Result expects 2 type args, got %d", pos, len(args))
@@ -1108,7 +1124,7 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 				return nil, fmt.Errorf("%s: %q is not a class type", e.Pos, e.TypeName)
 			}
 		}
-		if t.Kind != KindClass {
+		if t.Kind != KindClass && t.Kind != KindList {
 			return nil, fmt.Errorf("%s: %q is not a class type", e.Pos, e.TypeName)
 		}
 		return t, nil
@@ -1189,6 +1205,74 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 			return fn.Ret, nil
 
 		case *ast.FieldExpr:
+			// Check built-in methods on List<T>.
+			if objType, err := c.checkExpr(callee.Object); err == nil && objType.Kind == KindList {
+				switch callee.Field {
+				case "len":
+					if len(e.Args) != 0 {
+						return nil, fmt.Errorf("%s: %s.len expects 0 args", e.Pos, objType.Name)
+					}
+					return U64Type, nil
+				case "clear":
+					if len(e.Args) != 0 {
+						return nil, fmt.Errorf("%s: %s.clear expects 0 args", e.Pos, objType.Name)
+					}
+					return VoidType, nil
+				case "pop":
+					if len(e.Args) != 0 {
+						return nil, fmt.Errorf("%s: %s.pop expects 0 args", e.Pos, objType.Name)
+					}
+					return objType.Elem, nil
+				case "push":
+					if c.curFunc.IsNoGC {
+						return nil, fmt.Errorf("%s: cannot call List.push inside @nogc function %q", e.Pos, c.curFunc.Decl.Name)
+					}
+					if len(e.Args) != 1 {
+						return nil, fmt.Errorf("%s: %s.push expects 1 arg", e.Pos, objType.Name)
+					}
+					at, err := c.checkExpr(e.Args[0])
+					if err != nil {
+						return nil, err
+					}
+					if !c.isAssignable(objType.Elem, at, e.Args[0]) {
+						return nil, fmt.Errorf("%s: List.push expected %s, got %s", e.Args[0].GetPos(), objType.Elem, at)
+					}
+					return VoidType, nil
+				case "get":
+					if len(e.Args) != 1 {
+						return nil, fmt.Errorf("%s: %s.get expects 1 arg", e.Pos, objType.Name)
+					}
+					it, err := c.checkExpr(e.Args[0])
+					if err != nil {
+						return nil, err
+					}
+					if !it.IsInteger() {
+						return nil, fmt.Errorf("%s: List.get index must be integer, got %s", e.Args[0].GetPos(), it)
+					}
+					return objType.Elem, nil
+				case "set":
+					if len(e.Args) != 2 {
+						return nil, fmt.Errorf("%s: %s.set expects 2 args", e.Pos, objType.Name)
+					}
+					it, err := c.checkExpr(e.Args[0])
+					if err != nil {
+						return nil, err
+					}
+					if !it.IsInteger() {
+						return nil, fmt.Errorf("%s: List.set index must be integer, got %s", e.Args[0].GetPos(), it)
+					}
+					vt, err := c.checkExpr(e.Args[1])
+					if err != nil {
+						return nil, err
+					}
+					if !c.isAssignable(objType.Elem, vt, e.Args[1]) {
+						return nil, fmt.Errorf("%s: List.set expected %s, got %s", e.Args[1].GetPos(), objType.Elem, vt)
+					}
+					return VoidType, nil
+				default:
+					return nil, fmt.Errorf("%s: List type has no method %q", callee.Pos, callee.Field)
+				}
+			}
 			// Check built-in .len() method on []T arrays.
 			if objType, err := c.checkExpr(callee.Object); err == nil && objType.Kind == KindArray && callee.Field == "len" {
 				if len(e.Args) != 0 {
