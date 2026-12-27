@@ -20,6 +20,7 @@ type Attr struct {
 // TypeRef is a syntactic type reference.
 type TypeRef struct {
 	Name     string
+	TypeArgs []*TypeRef
 	IsPtr    bool
 	Volatile bool
 	Elem     *TypeRef
@@ -35,6 +36,16 @@ func (t *TypeRef) String() string {
 			return "*volatile " + t.Elem.String()
 		}
 		return "*" + t.Elem.String()
+	}
+	if len(t.TypeArgs) > 0 {
+		s := t.Name + "<"
+		for i, a := range t.TypeArgs {
+			if i > 0 {
+				s += ", "
+			}
+			s += a.String()
+		}
+		return s + ">"
 	}
 	return t.Name
 }
@@ -62,12 +73,13 @@ type Param struct {
 
 // FuncDecl represents a function declaration (or @extern prototype).
 type FuncDecl struct {
-	Attrs  []Attr
-	Name   string
-	Params []Param
-	Ret    *TypeRef // nil means void
-	Body   *Block   // nil for @extern functions
-	Pos    lexer.Pos
+	Attrs      []Attr
+	Name       string
+	TypeParams []string
+	Params     []Param
+	Ret        *TypeRef // nil means void
+	Body       *Block   // nil for @extern functions
+	Pos        lexer.Pos
 }
 
 func (*FuncDecl) declNode()          {}
@@ -78,11 +90,12 @@ func (f *FuncDecl) GetPos() lexer.Pos {
 
 // StructDecl represents an unmanaged value struct type.
 type StructDecl struct {
-	Attrs   []Attr
-	Name    string
-	Fields  []Field
-	Methods []*FuncDecl
-	Pos     lexer.Pos
+	Attrs      []Attr
+	Name       string
+	TypeParams []string
+	Fields     []Field
+	Methods    []*FuncDecl
+	Pos        lexer.Pos
 }
 
 func (*StructDecl) declNode()          {}
@@ -93,11 +106,12 @@ func (s *StructDecl) GetPos() lexer.Pos {
 
 // ClassDecl represents a GC-managed reference class type.
 type ClassDecl struct {
-	Attrs   []Attr
-	Name    string
-	Fields  []Field
-	Methods []*FuncDecl
-	Pos     lexer.Pos
+	Attrs      []Attr
+	Name       string
+	TypeParams []string
+	Fields     []Field
+	Methods    []*FuncDecl
+	Pos        lexer.Pos
 }
 
 func (*ClassDecl) declNode()          {}
@@ -241,9 +255,10 @@ type Ident struct {
 func (*Ident) exprNode()          {}
 func (e *Ident) GetPos() lexer.Pos { return e.Pos }
 
-// NewExpr allocates a GC-managed class instance: `new ClassName()`.
+// NewExpr allocates a GC-managed class instance: `new ClassName[<Args>]()`.
 type NewExpr struct {
 	TypeName string
+	TypeArgs []*TypeRef
 	Pos      lexer.Pos
 }
 
@@ -260,11 +275,12 @@ type FieldExpr struct {
 func (*FieldExpr) exprNode()          {}
 func (e *FieldExpr) GetPos() lexer.Pos { return e.Pos }
 
-// CallExpr represents a function call: `callee(args...)`.
+// CallExpr represents a function call: `callee[<TypeArgs>](args...)`.
 type CallExpr struct {
-	Callee Expr
-	Args   []Expr
-	Pos    lexer.Pos
+	Callee   Expr
+	TypeArgs []*TypeRef
+	Args     []Expr
+	Pos      lexer.Pos
 }
 
 func (*CallExpr) exprNode()          {}

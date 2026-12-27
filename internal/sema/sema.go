@@ -151,12 +151,15 @@ type CheckedFile struct {
 }
 
 type Checker struct {
-	out        *CheckedFile
-	scopes     []map[string]varEntry
-	curFunc    *FuncInfo
-	curMod     string // non-empty while checking an imported module body
-	builtins   map[string]*Type
-	entryCount int
+	out            *CheckedFile
+	scopes         []map[string]varEntry
+	curFunc        *FuncInfo
+	curMod         string // non-empty while checking an imported module body
+	builtins       map[string]*Type
+	entryCount     int
+	genericStructs map[string]*ast.StructDecl
+	genericClasses map[string]*ast.ClassDecl
+	genericFuncs   map[string]*ast.FuncDecl
 }
 
 type varEntry struct {
@@ -177,19 +180,22 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		ModuleCalls: make(map[*ast.CallExpr]*FuncInfo),
 	}
 	c := &Checker{
-		out: out,
-		builtins: map[string]*Type{
-			"void":   VoidType,
-			"bool":   BoolType,
-			"i32":    I32Type,
-			"u8":     U8Type,
-			"u16":    U16Type,
-			"u32":    U32Type,
-			"u64":    U64Type,
-			"usize":  UsizeType,
-			"string": StringType,
-		},
-	}
+		out:            out,
+			genericStructs: make(map[string]*ast.StructDecl),
+			genericClasses: make(map[string]*ast.ClassDecl),
+			genericFuncs:   make(map[string]*ast.FuncDecl),
+			builtins: map[string]*Type{
+				"void":   VoidType,
+				"bool":   BoolType,
+				"i32":    I32Type,
+				"u8":     U8Type,
+				"u16":    U16Type,
+				"u32":    U32Type,
+				"u64":    U64Type,
+				"usize":  UsizeType,
+				"string": StringType,
+			},
+		}
 
 	// Register imported module functions in their own namespaces first.
 	for _, dep := range file.Deps {
@@ -251,16 +257,24 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		}
 	}
 
-	// Pass 1: register struct and class names.
+	// Pass 1: register struct and class names (defer generic templates).
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.StructDecl:
+			if len(d.TypeParams) > 0 {
+				c.genericStructs[d.Name] = d
+				continue
+			}
 			if _, exists := c.out.Types[d.Name]; exists {
 				return nil, fmt.Errorf("%s: duplicate type %q", d.Pos, d.Name)
 			}
 			_, packed := ast.HasAttr(d.Attrs, "packed")
 			c.out.Types[d.Name] = &Type{Kind: KindStruct, Name: d.Name, Packed: packed}
 		case *ast.ClassDecl:
+			if len(d.TypeParams) > 0 {
+				c.genericClasses[d.Name] = d
+				continue
+			}
 			if _, exists := c.out.Types[d.Name]; exists {
 				return nil, fmt.Errorf("%s: duplicate type %q", d.Pos, d.Name)
 			}
@@ -270,14 +284,20 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		}
 	}
 
-	// Pass 2: resolve struct/class fields and compute layouts.
+	// Pass 2: resolve concrete struct/class fields and compute layouts.
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.StructDecl:
+			if len(d.TypeParams) > 0 {
+				continue
+			}
 			if err := c.layoutType(c.out.Types[d.Name], d.Fields); err != nil {
 				return nil, err
 			}
 		case *ast.ClassDecl:
+			if len(d.TypeParams) > 0 {
+				continue
+			}
 			if err := c.layoutType(c.out.Types[d.Name], d.Fields); err != nil {
 				return nil, err
 			}
@@ -378,10 +398,17 @@ func Check(file *ast.File) (*CheckedFile, error) {
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
+			if len(d.TypeParams) > 0 {
+				c.genericFuncs[d.Name] = d
+				continue
+			}
 			if err := registerFunc(d, nil); err != nil {
 				return nil, err
 			}
 		case *ast.StructDecl:
+			if len(d.TypeParams) > 0 {
+				continue
+			}
 			owner := c.out.Types[d.Name]
 			for _, m := range d.Methods {
 				if err := registerFunc(m, owner); err != nil {
@@ -389,6 +416,9 @@ func Check(file *ast.File) (*CheckedFile, error) {
 				}
 			}
 		case *ast.ClassDecl:
+			if len(d.TypeParams) > 0 {
+				continue
+			}
 			owner := c.out.Types[d.Name]
 			for _, m := range d.Methods {
 				if err := registerFunc(m, owner); err != nil {
@@ -505,12 +535,151 @@ func (c *Checker) resolveType(ref *ast.TypeRef) (*Type, error) {
 		}, nil
 	}
 	if t, ok := c.builtins[ref.Name]; ok {
+		if len(ref.TypeArgs) > 0 {
+			return nil, fmt.Errorf("%s: builtin type %q does not accept type arguments", ref.Pos, ref.Name)
+		}
 		return t, nil
+	}
+	if len(ref.TypeArgs) > 0 {
+		return c.instantiateType(ref.Name, ref.TypeArgs, ref.Pos)
 	}
 	if t, ok := c.out.Types[ref.Name]; ok {
 		return t, nil
 	}
 	return nil, fmt.Errorf("%s: unknown type %q", ref.Pos, ref.Name)
+}
+
+func (c *Checker) instantiateType(name string, argRefs []*ast.TypeRef, pos lexer.Pos) (*Type, error) {
+	args := make([]*Type, len(argRefs))
+	for i, ar := range argRefs {
+		at, err := c.resolveType(ar)
+		if err != nil {
+			return nil, err
+		}
+		args[i] = at
+	}
+	mangled := mangleGeneric(name, args)
+	if existing, ok := c.out.Types[mangled]; ok {
+		return existing, nil
+	}
+
+	if gd, ok := c.genericClasses[name]; ok {
+		if len(gd.TypeParams) != len(args) {
+			return nil, fmt.Errorf("%s: class %q expects %d type args, got %d", pos, name, len(gd.TypeParams), len(args))
+		}
+		subst := make(map[string]*ast.TypeRef, len(args))
+		for i, tp := range gd.TypeParams {
+			subst[tp] = typeToRef(args[i])
+		}
+		t := &Type{Kind: KindClass, Name: mangled}
+		c.out.Types[mangled] = t
+		c.out.Classes = append(c.out.Classes, t)
+		fields := make([]ast.Field, len(gd.Fields))
+		for i, f := range gd.Fields {
+			fields[i] = ast.Field{Name: f.Name, Type: substTypeRef(f.Type, subst), Pos: f.Pos}
+		}
+		if err := c.layoutType(t, fields); err != nil {
+			return nil, err
+		}
+		return t, nil
+	}
+	if gd, ok := c.genericStructs[name]; ok {
+		if len(gd.TypeParams) != len(args) {
+			return nil, fmt.Errorf("%s: struct %q expects %d type args, got %d", pos, name, len(gd.TypeParams), len(args))
+		}
+		subst := make(map[string]*ast.TypeRef, len(args))
+		for i, tp := range gd.TypeParams {
+			subst[tp] = typeToRef(args[i])
+		}
+		_, packed := ast.HasAttr(gd.Attrs, "packed")
+		t := &Type{Kind: KindStruct, Name: mangled, Packed: packed}
+		c.out.Types[mangled] = t
+		fields := make([]ast.Field, len(gd.Fields))
+		for i, f := range gd.Fields {
+			fields[i] = ast.Field{Name: f.Name, Type: substTypeRef(f.Type, subst), Pos: f.Pos}
+		}
+		if err := c.layoutType(t, fields); err != nil {
+			return nil, err
+		}
+		return t, nil
+	}
+	return nil, fmt.Errorf("%s: unknown generic type %q", pos, name)
+}
+
+func (c *Checker) instantiateFunc(name string, argRefs []*ast.TypeRef, pos lexer.Pos) (*FuncInfo, error) {
+	gd, ok := c.genericFuncs[name]
+	if !ok {
+		return nil, fmt.Errorf("%s: undefined generic function %q", pos, name)
+	}
+	if len(gd.TypeParams) != len(argRefs) {
+		return nil, fmt.Errorf("%s: function %q expects %d type args, got %d", pos, name, len(gd.TypeParams), len(argRefs))
+	}
+	args := make([]*Type, len(argRefs))
+	for i, ar := range argRefs {
+		at, err := c.resolveType(ar)
+		if err != nil {
+			return nil, err
+		}
+		args[i] = at
+	}
+	mangled := mangleGeneric(name, args)
+	if existing, ok := c.out.Funcs[mangled]; ok {
+		return existing, nil
+	}
+	subst := make(map[string]*ast.TypeRef, len(args))
+	for i, tp := range gd.TypeParams {
+		subst[tp] = typeToRef(args[i])
+	}
+	spec := cloneFuncWithSubst(gd, mangled, subst)
+	_, isNoGC := ast.HasAttr(spec.Attrs, "nogc")
+	params := make([]*Type, len(spec.Params))
+	hasGCLocal := false
+	for i, p := range spec.Params {
+		pt, err := c.resolveType(p.Type)
+		if err != nil {
+			return nil, err
+		}
+		params[i] = pt
+		if pt.IsGC() {
+			hasGCLocal = true
+		}
+	}
+	ret := VoidType
+	if spec.Ret != nil {
+		var err error
+		ret, err = c.resolveType(spec.Ret)
+		if err != nil {
+			return nil, err
+		}
+	}
+	info := &FuncInfo{
+		Decl:       spec,
+		Symbol:     mangled,
+		Params:     params,
+		Ret:        ret,
+		IsNoGC:     isNoGC,
+		HasGCLocal: hasGCLocal,
+	}
+	c.out.Funcs[mangled] = info
+	c.out.FuncOrder = append(c.out.FuncOrder, info)
+
+	// Type-check specialized body while preserving current checker state.
+	prevFunc := c.curFunc
+	prevScopes := c.scopes
+	c.curFunc = info
+	c.scopes = nil
+	c.pushScope()
+	for i, p := range spec.Params {
+		c.defineVar(p.Name, params[i], false)
+	}
+	err := c.checkBlock(spec.Body)
+	c.popScope()
+	c.curFunc = prevFunc
+	c.scopes = prevScopes
+	if err != nil {
+		return nil, err
+	}
+	return info, nil
 }
 
 func (c *Checker) pushScope() {
@@ -718,8 +887,21 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 		if c.curFunc.IsNoGC {
 			return nil, fmt.Errorf("%s: cannot allocate class %q inside @nogc function %q", e.Pos, e.TypeName, c.curFunc.Decl.Name)
 		}
-		t, ok := c.out.Types[e.TypeName]
-		if !ok || t.Kind != KindClass {
+		var t *Type
+		var err error
+		if len(e.TypeArgs) > 0 {
+			t, err = c.instantiateType(e.TypeName, e.TypeArgs, e.Pos)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			var ok bool
+			t, ok = c.out.Types[e.TypeName]
+			if !ok {
+				return nil, fmt.Errorf("%s: %q is not a class type", e.Pos, e.TypeName)
+			}
+		}
+		if t.Kind != KindClass {
 			return nil, fmt.Errorf("%s: %q is not a class type", e.Pos, e.TypeName)
 		}
 		return t, nil
@@ -747,13 +929,22 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 		case *ast.Ident:
 			var fn *FuncInfo
 			var ok bool
-			if c.curMod != "" {
-				if modFuncs, mok := c.out.Modules[c.curMod]; mok {
-					fn, ok = modFuncs[callee.Name]
+			if len(e.TypeArgs) > 0 {
+				var err error
+				fn, err = c.instantiateFunc(callee.Name, e.TypeArgs, e.Pos)
+				if err != nil {
+					return nil, err
 				}
-			}
-			if !ok {
-				fn, ok = c.out.Funcs[callee.Name]
+				ok = true
+			} else {
+				if c.curMod != "" {
+					if modFuncs, mok := c.out.Modules[c.curMod]; mok {
+						fn, ok = modFuncs[callee.Name]
+					}
+				}
+				if !ok {
+					fn, ok = c.out.Funcs[callee.Name]
+				}
 			}
 			if !ok {
 				return nil, fmt.Errorf("%s: undefined function %q", callee.Pos, callee.Name)
@@ -773,7 +964,7 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 					return nil, fmt.Errorf("%s: argument %d of %q: expected %s, got %s", arg.GetPos(), i+1, callee.Name, fn.Params[i], at)
 				}
 			}
-			if c.curMod != "" && c.out.Modules[c.curMod][callee.Name] == fn {
+			if len(e.TypeArgs) > 0 || (c.curMod != "" && c.out.Modules[c.curMod][callee.Name] == fn) {
 				c.out.ModuleCalls[e] = fn
 			}
 			return fn.Ret, nil

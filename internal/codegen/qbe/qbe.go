@@ -544,7 +544,7 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		return t, nil
 
 	case *ast.NewExpr:
-		cls := e.cf.Types[ex.TypeName]
+		cls := e.cf.ExprTypes[ex]
 		t := e.tmp()
 		e.out.WriteString(fmt.Sprintf("\t%s =l call $orbis_gc_alloc(l %d, l $__typeinfo_%s)\n", t, cls.Size, cls.Name))
 		return t, nil

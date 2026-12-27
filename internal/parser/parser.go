@@ -140,6 +140,64 @@ func (p *Parser) parseDecl() (ast.Decl, error) {
 	}
 }
 
+func (p *Parser) parseTypeParams() ([]string, error) {
+	if p.cur().Kind != lexer.Lt {
+		return nil, nil
+	}
+	p.advance()
+	var params []string
+	for {
+		tok, err := p.expect(lexer.Ident)
+		if err != nil {
+			return nil, err
+		}
+		params = append(params, tok.Text)
+		if p.cur().Kind != lexer.Comma {
+			break
+		}
+		p.advance()
+	}
+	if _, err := p.expect(lexer.Gt); err != nil {
+		return nil, err
+	}
+	return params, nil
+}
+
+func (p *Parser) parseTypeArgs() ([]*ast.TypeRef, error) {
+	if p.cur().Kind != lexer.Lt {
+		return nil, nil
+	}
+	p.advance()
+	var args []*ast.TypeRef
+	for {
+		t, err := p.parseType()
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, t)
+		if p.cur().Kind != lexer.Comma {
+			break
+		}
+		p.advance()
+	}
+	if _, err := p.expect(lexer.Gt); err != nil {
+		return nil, err
+	}
+	return args, nil
+}
+
+// looksLikeGenericCall speculatively checks if `<Type, ...>(` follows the current position.
+func (p *Parser) looksLikeGenericCall() bool {
+	if p.cur().Kind != lexer.Lt {
+		return false
+	}
+	saved := p.pos
+	_, err := p.parseTypeArgs()
+	ok := err == nil && p.cur().Kind == lexer.LParen
+	p.pos = saved
+	return ok
+}
+
 func (p *Parser) parseType() (*ast.TypeRef, error) {
 	t := p.cur()
 	if t.Kind == lexer.Star {
@@ -157,7 +215,11 @@ func (p *Parser) parseType() (*ast.TypeRef, error) {
 	}
 	if t.Kind == lexer.Ident {
 		p.advance()
-		return &ast.TypeRef{Name: t.Text, Pos: t.Pos}, nil
+		typeArgs, err := p.parseTypeArgs()
+		if err != nil {
+			return nil, err
+		}
+		return &ast.TypeRef{Name: t.Text, TypeArgs: typeArgs, Pos: t.Pos}, nil
 	}
 	return nil, fmt.Errorf("%s: expected type, got %s", t.Pos, t.Kind)
 }
@@ -165,6 +227,10 @@ func (p *Parser) parseType() (*ast.TypeRef, error) {
 func (p *Parser) parseFuncDecl(attrs []ast.Attr, allowSelf bool) (*ast.FuncDecl, error) {
 	fnTok, _ := p.expect(lexer.Fn)
 	nameTok, err := p.expect(lexer.Ident)
+	if err != nil {
+		return nil, err
+	}
+	typeParams, err := p.parseTypeParams()
 	if err != nil {
 		return nil, err
 	}
@@ -217,12 +283,13 @@ func (p *Parser) parseFuncDecl(attrs []ast.Attr, allowSelf bool) (*ast.FuncDecl,
 		}
 	}
 	return &ast.FuncDecl{
-		Attrs:  attrs,
-		Name:   nameTok.Text,
-		Params: params,
-		Ret:    ret,
-		Body:   body,
-		Pos:    fnTok.Pos,
+		Attrs:      attrs,
+		Name:       nameTok.Text,
+		TypeParams: typeParams,
+		Params:     params,
+		Ret:        ret,
+		Body:       body,
+		Pos:        fnTok.Pos,
 	}, nil
 }
 
@@ -276,11 +343,15 @@ func (p *Parser) parseStructDecl(attrs []ast.Attr) (*ast.StructDecl, error) {
 	if err != nil {
 		return nil, err
 	}
+	typeParams, err := p.parseTypeParams()
+	if err != nil {
+		return nil, err
+	}
 	fields, methods, err := p.parseTypeMembers()
 	if err != nil {
 		return nil, err
 	}
-	return &ast.StructDecl{Attrs: attrs, Name: name.Text, Fields: fields, Methods: methods, Pos: tok.Pos}, nil
+	return &ast.StructDecl{Attrs: attrs, Name: name.Text, TypeParams: typeParams, Fields: fields, Methods: methods, Pos: tok.Pos}, nil
 }
 
 func (p *Parser) parseClassDecl(attrs []ast.Attr) (*ast.ClassDecl, error) {
@@ -289,11 +360,15 @@ func (p *Parser) parseClassDecl(attrs []ast.Attr) (*ast.ClassDecl, error) {
 	if err != nil {
 		return nil, err
 	}
+	typeParams, err := p.parseTypeParams()
+	if err != nil {
+		return nil, err
+	}
 	fields, methods, err := p.parseTypeMembers()
 	if err != nil {
 		return nil, err
 	}
-	return &ast.ClassDecl{Attrs: attrs, Name: name.Text, Fields: fields, Methods: methods, Pos: tok.Pos}, nil
+	return &ast.ClassDecl{Attrs: attrs, Name: name.Text, TypeParams: typeParams, Fields: fields, Methods: methods, Pos: tok.Pos}, nil
 }
 
 func (p *Parser) parseBlock() (*ast.Block, error) {
@@ -563,6 +638,36 @@ func (p *Parser) parsePostfix() (ast.Expr, error) {
 				return nil, err
 			}
 			expr = &ast.FieldExpr{Object: expr, Field: name.Text, Pos: dotTok.Pos}
+		case lexer.Lt:
+			if !p.looksLikeGenericCall() {
+				return expr, nil
+			}
+			typeArgs, err := p.parseTypeArgs()
+			if err != nil {
+				return nil, err
+			}
+			lp, err := p.expect(lexer.LParen)
+			if err != nil {
+				return nil, err
+			}
+			var args []ast.Expr
+			if p.cur().Kind != lexer.RParen {
+				for {
+					a, err := p.parseExpr()
+					if err != nil {
+						return nil, err
+					}
+					args = append(args, a)
+					if p.cur().Kind != lexer.Comma {
+						break
+					}
+					p.advance()
+				}
+			}
+			if _, err := p.expect(lexer.RParen); err != nil {
+				return nil, err
+			}
+			expr = &ast.CallExpr{Callee: expr, TypeArgs: typeArgs, Args: args, Pos: lp.Pos}
 		case lexer.LParen:
 			lp := p.advance()
 			var args []ast.Expr
@@ -621,13 +726,17 @@ func (p *Parser) parsePrimary() (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
+		typeArgs, err := p.parseTypeArgs()
+		if err != nil {
+			return nil, err
+		}
 		if _, err := p.expect(lexer.LParen); err != nil {
 			return nil, err
 		}
 		if _, err := p.expect(lexer.RParen); err != nil {
 			return nil, err
 		}
-		return &ast.NewExpr{TypeName: name.Text, Pos: t.Pos}, nil
+		return &ast.NewExpr{TypeName: name.Text, TypeArgs: typeArgs, Pos: t.Pos}, nil
 	case lexer.LParen:
 		p.advance()
 		expr, err := p.parseExpr()
