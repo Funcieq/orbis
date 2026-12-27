@@ -709,6 +709,17 @@ class Fat32 {
         return self.dev.write_sector(dir_lba, self.buf as *u8)
     }
 
+    fn append_file(self, name: string, extra: string): bool {
+        if !self.mounted {
+            return false
+        }
+        if !self.exists(name) {
+            return self.write_file(name, extra)
+        }
+        let existing = self.read_file(name)
+        return self.write_file(name, existing + extra)
+    }
+
     @nogc
     fn delete_file(self, name: string): bool {
         var dir_lba: u64 = 0
