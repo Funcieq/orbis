@@ -353,3 +353,41 @@ fn main(): void {
 		}
 	}
 }
+
+func TestEnumDeclarationAndTypeSafety(t *testing.T) {
+	okSrc := `
+module test
+enum Status {
+	Ok,
+	Err,
+	Timeout = 10,
+}
+
+@nogc
+fn is_timeout(s: Status): bool {
+	return s == Status.Timeout
+}
+`
+	ir := compileIR(t, okSrc)
+	if !strings.Contains(ir, "ceqw") || !strings.Contains(ir, "10") {
+		t.Fatalf("expected enum comparison with constant 10\nIR:\n%s", ir)
+	}
+
+	badSrc := `
+module test
+enum A { X }
+enum B { Y }
+
+@nogc
+fn mix(): bool {
+	return A.X == B.Y
+}
+`
+	file, err := parser.Parse(badSrc)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if _, err := sema.Check(file); err == nil {
+		t.Fatal("expected type error when comparing different enum types")
+	}
+}
