@@ -63,14 +63,60 @@ fn print_mem_stats(): void {
     console.println(" KiB")
 }
 
+@nogc
+fn print_help(): void {
+    let fg = fb.rgb(229, 229, 229)
+    let bg = fb.rgb(0, 0, 0)
+    let dim = fb.rgb(156, 163, 175)
+    let accent = fb.rgb(56, 189, 248)
+
+    console.set_color(accent, bg)
+    console.print("  help    ")
+    console.set_color(dim, bg)
+    console.println("show available commands")
+    console.set_color(accent, bg)
+    console.print("  ver     ")
+    console.set_color(dim, bg)
+    console.println("show Orbis version")
+    console.set_color(accent, bg)
+    console.print("  fb      ")
+    console.set_color(dim, bg)
+    console.println("show framebuffer resolution")
+    console.set_color(accent, bg)
+    console.print("  mem     ")
+    console.set_color(dim, bg)
+    console.println("show physical RAM statistics")
+    console.set_color(accent, bg)
+    console.print("  gc      ")
+    console.set_color(dim, bg)
+    console.println("show automatic GC statistics")
+    console.set_color(accent, bg)
+    console.print("  uptime  ")
+    console.set_color(dim, bg)
+    console.println("show milliseconds since boot")
+    console.set_color(accent, bg)
+    console.print("  clear   ")
+    console.set_color(dim, bg)
+    console.println("clear the screen")
+    console.set_color(accent, bg)
+    console.print("  crash   ")
+    console.set_color(dim, bg)
+    console.println("trigger divide-by-zero panic screen")
+    console.set_color(accent, bg)
+    console.print("  halt    ")
+    console.set_color(dim, bg)
+    console.println("halt the CPU")
+    console.set_color(fg, bg)
+}
+
 fn run_shell(): void {
-    let bg = fb.rgb(15, 23, 42)
-    let fg = fb.rgb(226, 232, 240)
+    let bg = fb.rgb(0, 0, 0)
+    let fg = fb.rgb(229, 229, 229)
     let accent = fb.rgb(56, 189, 248)
     let warn = fb.rgb(250, 204, 21)
 
     console.println("")
-    console.println("Type 'help' for available commands.")
+    console.println("Type 'help' for commands. Use Up/Down arrows for history.")
     serial.writeln("SHELL READY")
 
     while true {
@@ -83,9 +129,9 @@ fn run_shell(): void {
         if cmd == "" {
             // Ignore empty line
         } else if cmd == "help" {
-            console.println("Commands: help, ver, fb, mem, gc, uptime, clear, crash, halt")
+            print_help()
         } else if cmd == "ver" {
-            console.println("Orbis OS v0.6 (QBE + Limine + precise shadow-stack GC)")
+            console.println("Orbis OS v0.7 (QBE + Limine + PMM + IRQ + precise GC)")
         } else if cmd == "fb" {
             console.print("Framebuffer: ")
             console.print_u64(fb.width())
@@ -102,7 +148,6 @@ fn run_shell(): void {
             console.println(" ms")
         } else if cmd == "clear" {
             console.clear()
-            fb.fill_rect(0, 0, fb.width() as u32, 8, accent)
         } else if cmd == "crash" {
             sys.test_div0()
         } else if cmd == "halt" {
@@ -121,21 +166,14 @@ fn run_shell(): void {
 
 @entry
 fn kmain(): void {
-    let bg = fb.rgb(15, 23, 42)
-    let fg = fb.rgb(226, 232, 240)
-    let accent = fb.rgb(56, 189, 248)
+    let bg = fb.rgb(0, 0, 0)
+    let fg = fb.rgb(229, 229, 229)
 
-    console.set_color(fg, bg)
-    console.clear()
-    fb.fill_rect(0, 0, fb.width() as u32, 8, accent)
+    console.init()
+    console.println("Orbis OS v0.7")
+    console.println("----------------------------------------")
 
-    console.set_color(accent, bg)
-    console.println("Orbis OS v0.6")
-    console.set_color(fg, bg)
-    console.println("High-level console + PS/2 shell + automatic precise GC")
-    console.println("")
-
-    serial.writeln("Orbis OS v0.6 booting...")
+    serial.writeln("Orbis OS v0.7 booting...")
     serial.write("RAM usable: ")
     serial.write_u64(mem.total_mb())
     serial.write(" MiB, free: ")
