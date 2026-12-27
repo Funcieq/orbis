@@ -7,6 +7,7 @@
 #include "limine.h"
 #include "pmm.h"
 #include "ramfs.h"
+#include "vmm.h"
 
 __attribute__((used, section(".limine_requests")))
 static volatile LIMINE_BASE_REVISION(3);
@@ -56,6 +57,7 @@ void _start(void) {
         orbis_panic("Limine HHDM response missing");
     }
     orbis_pmm_init(memmap_request.response, hhdm_request.response->offset);
+    orbis_vmm_init();
 
     orbis_gc_init();
     orbis_fs_init();
