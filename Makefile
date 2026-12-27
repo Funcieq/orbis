@@ -42,7 +42,7 @@ $(ORBISC): build $(shell find cmd internal -name '*.go' 2>/dev/null)
 
 orbisc: $(ORBISC)
 
-build/rt_%.o: runtime/%.c runtime/gc.h runtime/io.h runtime/fb.h runtime/console.h runtime/keyboard.h runtime/interrupts.h runtime/pmm.h runtime/limine.h | build
+build/rt_%.o: runtime/%.c runtime/gc.h runtime/io.h runtime/fb.h runtime/console.h runtime/font8x16.h runtime/keyboard.h runtime/interrupts.h runtime/pmm.h runtime/limine.h | build
 	$(CC) $(RUNTIME_CFLAGS) -c $< -o $@
 
 build/rt_%.o: runtime/%.s | build
