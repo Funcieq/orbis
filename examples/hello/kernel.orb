@@ -5,6 +5,7 @@ import fb
 import gc
 import input
 import serial
+import sys
 
 class Node {
     value: i32
@@ -69,7 +70,7 @@ fn run_shell(): void {
         if cmd == "" {
             // Ignore empty line
         } else if cmd == "help" {
-            console.println("Commands: help, ver, fb, gc, clear, halt")
+            console.println("Commands: help, ver, fb, gc, clear, crash, halt")
         } else if cmd == "ver" {
             console.println("Orbis OS v0.6 (QBE + Limine + precise shadow-stack GC)")
         } else if cmd == "fb" {
@@ -83,6 +84,8 @@ fn run_shell(): void {
         } else if cmd == "clear" {
             console.clear()
             fb.fill_rect(0, 0, fb.width() as u32, 8, accent)
+        } else if cmd == "crash" {
+            sys.test_div0()
         } else if cmd == "halt" {
             console.set_color(warn, bg)
             console.println("Halting system.")
