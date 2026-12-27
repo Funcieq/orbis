@@ -1,0 +1,289 @@
+package ast
+
+import "github.com/Funcieq/orbis/internal/lexer"
+
+// File is a parsed Orbis source file.
+type File struct {
+	Module string
+	Decls  []Decl
+}
+
+// Attr represents an @attribute attached to a declaration.
+type Attr struct {
+	Name string
+	Arg  string // optional string argument, e.g. @extern("sym")
+	Pos  lexer.Pos
+}
+
+// TypeRef is a syntactic type reference.
+type TypeRef struct {
+	Name     string
+	IsPtr    bool
+	Volatile bool
+	Elem     *TypeRef
+	Pos      lexer.Pos
+}
+
+func (t *TypeRef) String() string {
+	if t == nil {
+		return "void"
+	}
+	if t.IsPtr {
+		if t.Volatile {
+			return "*volatile " + t.Elem.String()
+		}
+		return "*" + t.Elem.String()
+	}
+	return t.Name
+}
+
+// Decl is a top-level declaration.
+type Decl interface {
+	declNode()
+	GetAttrs() []Attr
+	GetPos() lexer.Pos
+}
+
+// Field is a struct or class field declaration.
+type Field struct {
+	Name string
+	Type *TypeRef
+	Pos  lexer.Pos
+}
+
+// Param is a function parameter declaration.
+type Param struct {
+	Name string
+	Type *TypeRef
+	Pos  lexer.Pos
+}
+
+// FuncDecl represents a function declaration (or @extern prototype).
+type FuncDecl struct {
+	Attrs  []Attr
+	Name   string
+	Params []Param
+	Ret    *TypeRef // nil means void
+	Body   *Block   // nil for @extern functions
+	Pos    lexer.Pos
+}
+
+func (*FuncDecl) declNode()          {}
+func (f *FuncDecl) GetAttrs() []Attr { return f.Attrs }
+func (f *FuncDecl) GetPos() lexer.Pos {
+	return f.Pos
+}
+
+// StructDecl represents an unmanaged value struct type.
+type StructDecl struct {
+	Attrs  []Attr
+	Name   string
+	Fields []Field
+	Pos    lexer.Pos
+}
+
+func (*StructDecl) declNode()          {}
+func (s *StructDecl) GetAttrs() []Attr { return s.Attrs }
+func (s *StructDecl) GetPos() lexer.Pos {
+	return s.Pos
+}
+
+// ClassDecl represents a GC-managed reference class type.
+type ClassDecl struct {
+	Attrs  []Attr
+	Name   string
+	Fields []Field
+	Pos    lexer.Pos
+}
+
+func (*ClassDecl) declNode()          {}
+func (c *ClassDecl) GetAttrs() []Attr { return c.Attrs }
+func (c *ClassDecl) GetPos() lexer.Pos {
+	return c.Pos
+}
+
+// Block is a braced list of statements.
+type Block struct {
+	Stmts []Stmt
+	Pos   lexer.Pos
+}
+
+// Stmt is a statement node.
+type Stmt interface {
+	stmtNode()
+}
+
+// VarStmt represents `let name[: Type] = expr` or `var name[: Type] = expr`.
+type VarStmt struct {
+	Mutable bool
+	Name    string
+	Type    *TypeRef // optional
+	Init    Expr
+	Pos     lexer.Pos
+}
+
+func (*VarStmt) stmtNode() {}
+
+// AssignStmt represents `target = value`.
+type AssignStmt struct {
+	Target Expr
+	Value  Expr
+	Pos    lexer.Pos
+}
+
+func (*AssignStmt) stmtNode() {}
+
+// ReturnStmt represents `return [value]`.
+type ReturnStmt struct {
+	Value Expr // optional
+	Pos   lexer.Pos
+}
+
+func (*ReturnStmt) stmtNode() {}
+
+// IfStmt represents `if cond { ... } [else { ... }]`.
+type IfStmt struct {
+	Cond Expr
+	Then *Block
+	Else *Block // optional
+	Pos  lexer.Pos
+}
+
+func (*IfStmt) stmtNode() {}
+
+// WhileStmt represents `while cond { ... }`.
+type WhileStmt struct {
+	Cond Expr
+	Body *Block
+	Pos  lexer.Pos
+}
+
+func (*WhileStmt) stmtNode() {}
+
+// ExprStmt evaluates an expression for its side effects.
+type ExprStmt struct {
+	Expr Expr
+	Pos  lexer.Pos
+}
+
+func (*ExprStmt) stmtNode() {}
+
+// Expr is an expression node.
+type Expr interface {
+	exprNode()
+	GetPos() lexer.Pos
+}
+
+// IntLit is an integer literal.
+type IntLit struct {
+	Value uint64
+	Pos   lexer.Pos
+}
+
+func (*IntLit) exprNode()          {}
+func (e *IntLit) GetPos() lexer.Pos { return e.Pos }
+
+// StringLit is a string literal.
+type StringLit struct {
+	Value string
+	Pos   lexer.Pos
+}
+
+func (*StringLit) exprNode()          {}
+func (e *StringLit) GetPos() lexer.Pos { return e.Pos }
+
+// BoolLit is a boolean literal.
+type BoolLit struct {
+	Value bool
+	Pos   lexer.Pos
+}
+
+func (*BoolLit) exprNode()          {}
+func (e *BoolLit) GetPos() lexer.Pos { return e.Pos }
+
+// NullLit is the `null` pointer/reference literal.
+type NullLit struct {
+	Pos lexer.Pos
+}
+
+func (*NullLit) exprNode()          {}
+func (e *NullLit) GetPos() lexer.Pos { return e.Pos }
+
+// Ident is a variable or function identifier expression.
+type Ident struct {
+	Name string
+	Pos  lexer.Pos
+}
+
+func (*Ident) exprNode()          {}
+func (e *Ident) GetPos() lexer.Pos { return e.Pos }
+
+// NewExpr allocates a GC-managed class instance: `new ClassName()`.
+type NewExpr struct {
+	TypeName string
+	Pos      lexer.Pos
+}
+
+func (*NewExpr) exprNode()          {}
+func (e *NewExpr) GetPos() lexer.Pos { return e.Pos }
+
+// FieldExpr accesses a field on a struct or class instance: `obj.field`.
+type FieldExpr struct {
+	Object Expr
+	Field  string
+	Pos    lexer.Pos
+}
+
+func (*FieldExpr) exprNode()          {}
+func (e *FieldExpr) GetPos() lexer.Pos { return e.Pos }
+
+// CallExpr represents a function call: `callee(args...)`.
+type CallExpr struct {
+	Callee Expr
+	Args   []Expr
+	Pos    lexer.Pos
+}
+
+func (*CallExpr) exprNode()          {}
+func (e *CallExpr) GetPos() lexer.Pos { return e.Pos }
+
+// CastExpr represents `expr as Type`.
+type CastExpr struct {
+	Expr Expr
+	Type *TypeRef
+	Pos  lexer.Pos
+}
+
+func (*CastExpr) exprNode()          {}
+func (e *CastExpr) GetPos() lexer.Pos { return e.Pos }
+
+// UnaryExpr represents a prefix unary expression (`-`, `!`, `*`, `&`).
+type UnaryExpr struct {
+	Op   lexer.Kind
+	Expr Expr
+	Pos  lexer.Pos
+}
+
+func (*UnaryExpr) exprNode()          {}
+func (e *UnaryExpr) GetPos() lexer.Pos { return e.Pos }
+
+// BinaryExpr represents an infix binary expression.
+type BinaryExpr struct {
+	Op    lexer.Kind
+	Left  Expr
+	Right Expr
+	Pos   lexer.Pos
+}
+
+func (*BinaryExpr) exprNode()          {}
+func (e *BinaryExpr) GetPos() lexer.Pos { return e.Pos }
+
+// HasAttr reports whether an attribute list contains the given name.
+func HasAttr(attrs []Attr, name string) (Attr, bool) {
+	for _, a := range attrs {
+		if a.Name == name {
+			return a, true
+		}
+	}
+	return Attr{}, false
+}

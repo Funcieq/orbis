@@ -1,0 +1,539 @@
+package parser
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/Funcieq/orbis/internal/ast"
+	"github.com/Funcieq/orbis/internal/lexer"
+)
+
+// Parser is a recursive descent parser for Orbis source files.
+type Parser struct {
+	tokens []lexer.Token
+	pos    int
+}
+
+// Parse tokenizes and parses an Orbis source string into an AST File.
+func Parse(src string) (*ast.File, error) {
+	toks, err := lexer.Tokenize(src)
+	if err != nil {
+		return nil, err
+	}
+	p := &Parser{tokens: toks}
+	return p.parseFile()
+}
+
+func (p *Parser) cur() lexer.Token {
+	if p.pos >= len(p.tokens) {
+		return p.tokens[len(p.tokens)-1]
+	}
+	return p.tokens[p.pos]
+}
+
+func (p *Parser) advance() lexer.Token {
+	t := p.cur()
+	if p.pos < len(p.tokens)-1 {
+		p.pos++
+	}
+	return t
+}
+
+func (p *Parser) expect(kind lexer.Kind) (lexer.Token, error) {
+	t := p.cur()
+	if t.Kind != kind {
+		return lexer.Token{}, fmt.Errorf("%s: expected %s, got %s", t.Pos, kind, t.Kind)
+	}
+	return p.advance(), nil
+}
+
+func (p *Parser) skipSemicolons() {
+	for p.cur().Kind == lexer.Semicolon {
+		p.advance()
+	}
+}
+
+func (p *Parser) parseFile() (*ast.File, error) {
+	file := &ast.File{}
+	p.skipSemicolons()
+	if p.cur().Kind == lexer.Module {
+		p.advance()
+		name, err := p.expect(lexer.Ident)
+		if err != nil {
+			return nil, err
+		}
+		file.Module = name.Text
+		p.skipSemicolons()
+	}
+
+	for p.cur().Kind != lexer.EOF {
+		decl, err := p.parseDecl()
+		if err != nil {
+			return nil, err
+		}
+		file.Decls = append(file.Decls, decl)
+		p.skipSemicolons()
+	}
+	return file, nil
+}
+
+func (p *Parser) parseAttrs() ([]ast.Attr, error) {
+	var attrs []ast.Attr
+	for p.cur().Kind == lexer.At {
+		atTok := p.advance()
+		name, err := p.expect(lexer.Ident)
+		if err != nil {
+			return nil, err
+		}
+		attr := ast.Attr{Name: name.Text, Pos: atTok.Pos}
+		if p.cur().Kind == lexer.LParen {
+			p.advance()
+			arg, err := p.expect(lexer.String)
+			if err != nil {
+				return nil, err
+			}
+			attr.Arg = arg.Text
+			if _, err := p.expect(lexer.RParen); err != nil {
+				return nil, err
+			}
+		}
+		attrs = append(attrs, attr)
+	}
+	return attrs, nil
+}
+
+func (p *Parser) parseDecl() (ast.Decl, error) {
+	attrs, err := p.parseAttrs()
+	if err != nil {
+		return nil, err
+	}
+	switch p.cur().Kind {
+	case lexer.Fn:
+		return p.parseFuncDecl(attrs)
+	case lexer.Struct:
+		return p.parseStructDecl(attrs)
+	case lexer.Class:
+		return p.parseClassDecl(attrs)
+	default:
+		t := p.cur()
+		return nil, fmt.Errorf("%s: expected top-level declaration, got %s", t.Pos, t.Kind)
+	}
+}
+
+func (p *Parser) parseType() (*ast.TypeRef, error) {
+	t := p.cur()
+	if t.Kind == lexer.Star {
+		p.advance()
+		vol := false
+		if p.cur().Kind == lexer.Volatile {
+			p.advance()
+			vol = true
+		}
+		elem, err := p.parseType()
+		if err != nil {
+			return nil, err
+		}
+		return &ast.TypeRef{IsPtr: true, Volatile: vol, Elem: elem, Pos: t.Pos}, nil
+	}
+	if t.Kind == lexer.Ident {
+		p.advance()
+		return &ast.TypeRef{Name: t.Text, Pos: t.Pos}, nil
+	}
+	return nil, fmt.Errorf("%s: expected type, got %s", t.Pos, t.Kind)
+}
+
+func (p *Parser) parseFuncDecl(attrs []ast.Attr) (*ast.FuncDecl, error) {
+	fnTok, _ := p.expect(lexer.Fn)
+	nameTok, err := p.expect(lexer.Ident)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(lexer.LParen); err != nil {
+		return nil, err
+	}
+	var params []ast.Param
+	if p.cur().Kind != lexer.RParen {
+		for {
+			pn, err := p.expect(lexer.Ident)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(lexer.Colon); err != nil {
+				return nil, err
+			}
+			pt, err := p.parseType()
+			if err != nil {
+				return nil, err
+			}
+			params = append(params, ast.Param{Name: pn.Text, Type: pt, Pos: pn.Pos})
+			if p.cur().Kind != lexer.Comma {
+				break
+			}
+			p.advance()
+		}
+	}
+	if _, err := p.expect(lexer.RParen); err != nil {
+		return nil, err
+	}
+	var ret *ast.TypeRef
+	if p.cur().Kind == lexer.Colon {
+		p.advance()
+		ret, err = p.parseType()
+		if err != nil {
+			return nil, err
+		}
+	}
+	var body *ast.Block
+	if p.cur().Kind == lexer.LBrace {
+		body, err = p.parseBlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &ast.FuncDecl{
+		Attrs:  attrs,
+		Name:   nameTok.Text,
+		Params: params,
+		Ret:    ret,
+		Body:   body,
+		Pos:    fnTok.Pos,
+	}, nil
+}
+
+func (p *Parser) parseFields() ([]ast.Field, error) {
+	if _, err := p.expect(lexer.LBrace); err != nil {
+		return nil, err
+	}
+	var fields []ast.Field
+	p.skipSemicolons()
+	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		fn, err := p.expect(lexer.Ident)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(lexer.Colon); err != nil {
+			return nil, err
+		}
+		ft, err := p.parseType()
+		if err != nil {
+			return nil, err
+		}
+		fields = append(fields, ast.Field{Name: fn.Text, Type: ft, Pos: fn.Pos})
+		if p.cur().Kind == lexer.Comma {
+			p.advance()
+		}
+		p.skipSemicolons()
+	}
+	if _, err := p.expect(lexer.RBrace); err != nil {
+		return nil, err
+	}
+	return fields, nil
+}
+
+func (p *Parser) parseStructDecl(attrs []ast.Attr) (*ast.StructDecl, error) {
+	tok, _ := p.expect(lexer.Struct)
+	name, err := p.expect(lexer.Ident)
+	if err != nil {
+		return nil, err
+	}
+	fields, err := p.parseFields()
+	if err != nil {
+		return nil, err
+	}
+	return &ast.StructDecl{Attrs: attrs, Name: name.Text, Fields: fields, Pos: tok.Pos}, nil
+}
+
+func (p *Parser) parseClassDecl(attrs []ast.Attr) (*ast.ClassDecl, error) {
+	tok, _ := p.expect(lexer.Class)
+	name, err := p.expect(lexer.Ident)
+	if err != nil {
+		return nil, err
+	}
+	fields, err := p.parseFields()
+	if err != nil {
+		return nil, err
+	}
+	return &ast.ClassDecl{Attrs: attrs, Name: name.Text, Fields: fields, Pos: tok.Pos}, nil
+}
+
+func (p *Parser) parseBlock() (*ast.Block, error) {
+	lbrace, err := p.expect(lexer.LBrace)
+	if err != nil {
+		return nil, err
+	}
+	blk := &ast.Block{Pos: lbrace.Pos}
+	p.skipSemicolons()
+	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		st, err := p.parseStmt()
+		if err != nil {
+			return nil, err
+		}
+		blk.Stmts = append(blk.Stmts, st)
+		p.skipSemicolons()
+	}
+	if _, err := p.expect(lexer.RBrace); err != nil {
+		return nil, err
+	}
+	return blk, nil
+}
+
+func (p *Parser) parseStmt() (ast.Stmt, error) {
+	switch p.cur().Kind {
+	case lexer.Let, lexer.Var:
+		tok := p.advance()
+		name, err := p.expect(lexer.Ident)
+		if err != nil {
+			return nil, err
+		}
+		var typ *ast.TypeRef
+		if p.cur().Kind == lexer.Colon {
+			p.advance()
+			typ, err = p.parseType()
+			if err != nil {
+				return nil, err
+			}
+		}
+		if _, err := p.expect(lexer.Eq); err != nil {
+			return nil, err
+		}
+		initExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		return &ast.VarStmt{
+			Mutable: tok.Kind == lexer.Var,
+			Name:    name.Text,
+			Type:    typ,
+			Init:    initExpr,
+			Pos:     tok.Pos,
+		}, nil
+
+	case lexer.If:
+		tok := p.advance()
+		cond, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		thenBlk, err := p.parseBlock()
+		if err != nil {
+			return nil, err
+		}
+		var elseBlk *ast.Block
+		if p.cur().Kind == lexer.Else {
+			p.advance()
+			elseBlk, err = p.parseBlock()
+			if err != nil {
+				return nil, err
+			}
+		}
+		return &ast.IfStmt{Cond: cond, Then: thenBlk, Else: elseBlk, Pos: tok.Pos}, nil
+
+	case lexer.While:
+		tok := p.advance()
+		cond, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock()
+		if err != nil {
+			return nil, err
+		}
+		return &ast.WhileStmt{Cond: cond, Body: body, Pos: tok.Pos}, nil
+
+	case lexer.Return:
+		tok := p.advance()
+		var val ast.Expr
+		if p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.Semicolon && p.cur().Kind != lexer.EOF {
+			var err error
+			val, err = p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+		}
+		return &ast.ReturnStmt{Value: val, Pos: tok.Pos}, nil
+
+	default:
+		pos := p.cur().Pos
+		expr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		if p.cur().Kind == lexer.Eq {
+			eqTok := p.advance()
+			val, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			return &ast.AssignStmt{Target: expr, Value: val, Pos: eqTok.Pos}, nil
+		}
+		return &ast.ExprStmt{Expr: expr, Pos: pos}, nil
+	}
+}
+
+func (p *Parser) parseExpr() (ast.Expr, error) {
+	return p.parseBinary(1)
+}
+
+func binaryPrec(k lexer.Kind) int {
+	switch k {
+	case lexer.PipePipe:
+		return 1
+	case lexer.AmpAmp:
+		return 2
+	case lexer.EqEq, lexer.BangEq:
+		return 3
+	case lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
+		return 4
+	case lexer.Plus, lexer.Minus:
+		return 5
+	case lexer.Star, lexer.Slash, lexer.Percent:
+		return 6
+	default:
+		return 0
+	}
+}
+
+func (p *Parser) parseBinary(minPrec int) (ast.Expr, error) {
+	left, err := p.parseCast()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		prec := binaryPrec(p.cur().Kind)
+		if prec < minPrec {
+			break
+		}
+		op := p.advance()
+		right, err := p.parseBinary(prec + 1)
+		if err != nil {
+			return nil, err
+		}
+		left = &ast.BinaryExpr{Op: op.Kind, Left: left, Right: right, Pos: op.Pos}
+	}
+	return left, nil
+}
+
+func (p *Parser) parseCast() (ast.Expr, error) {
+	expr, err := p.parseUnary()
+	if err != nil {
+		return nil, err
+	}
+	for p.cur().Kind == lexer.As {
+		asTok := p.advance()
+		t, err := p.parseType()
+		if err != nil {
+			return nil, err
+		}
+		expr = &ast.CastExpr{Expr: expr, Type: t, Pos: asTok.Pos}
+	}
+	return expr, nil
+}
+
+func (p *Parser) parseUnary() (ast.Expr, error) {
+	switch p.cur().Kind {
+	case lexer.Minus, lexer.Bang, lexer.Star, lexer.Amp:
+		op := p.advance()
+		e, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		return &ast.UnaryExpr{Op: op.Kind, Expr: e, Pos: op.Pos}, nil
+	default:
+		return p.parsePostfix()
+	}
+}
+
+func (p *Parser) parsePostfix() (ast.Expr, error) {
+	expr, err := p.parsePrimary()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		switch p.cur().Kind {
+		case lexer.Dot:
+			dotTok := p.advance()
+			name, err := p.expect(lexer.Ident)
+			if err != nil {
+				return nil, err
+			}
+			expr = &ast.FieldExpr{Object: expr, Field: name.Text, Pos: dotTok.Pos}
+		case lexer.LParen:
+			lp := p.advance()
+			var args []ast.Expr
+			if p.cur().Kind != lexer.RParen {
+				for {
+					a, err := p.parseExpr()
+					if err != nil {
+						return nil, err
+					}
+					args = append(args, a)
+					if p.cur().Kind != lexer.Comma {
+						break
+					}
+					p.advance()
+				}
+			}
+			if _, err := p.expect(lexer.RParen); err != nil {
+				return nil, err
+			}
+			expr = &ast.CallExpr{Callee: expr, Args: args, Pos: lp.Pos}
+		default:
+			return expr, nil
+		}
+	}
+}
+
+func (p *Parser) parsePrimary() (ast.Expr, error) {
+	t := p.cur()
+	switch t.Kind {
+	case lexer.Int:
+		p.advance()
+		clean := strings.ReplaceAll(t.Text, "_", "")
+		v, err := strconv.ParseUint(clean, 0, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%s: invalid integer literal %q: %w", t.Pos, t.Text, err)
+		}
+		return &ast.IntLit{Value: v, Pos: t.Pos}, nil
+	case lexer.String:
+		p.advance()
+		return &ast.StringLit{Value: t.Text, Pos: t.Pos}, nil
+	case lexer.True:
+		p.advance()
+		return &ast.BoolLit{Value: true, Pos: t.Pos}, nil
+	case lexer.False:
+		p.advance()
+		return &ast.BoolLit{Value: false, Pos: t.Pos}, nil
+	case lexer.Null:
+		p.advance()
+		return &ast.NullLit{Pos: t.Pos}, nil
+	case lexer.Ident:
+		p.advance()
+		return &ast.Ident{Name: t.Text, Pos: t.Pos}, nil
+	case lexer.New:
+		p.advance()
+		name, err := p.expect(lexer.Ident)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(lexer.LParen); err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(lexer.RParen); err != nil {
+			return nil, err
+		}
+		return &ast.NewExpr{TypeName: name.Text, Pos: t.Pos}, nil
+	case lexer.LParen:
+		p.advance()
+		expr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(lexer.RParen); err != nil {
+			return nil, err
+		}
+		return expr, nil
+	default:
+		return nil, fmt.Errorf("%s: unexpected token %s in expression", t.Pos, t.Kind)
+	}
+}

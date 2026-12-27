@@ -1,0 +1,691 @@
+package sema
+
+import (
+	"fmt"
+
+	"github.com/Funcieq/orbis/internal/ast"
+	"github.com/Funcieq/orbis/internal/lexer"
+)
+
+// TypeKind distinguishes categories of types in Orbis.
+type TypeKind int
+
+const (
+	KindVoid TypeKind = iota
+	KindBool
+	KindInt
+	KindString
+	KindPtr
+	KindStruct
+	KindClass
+)
+
+// Type is a resolved semantic type.
+type Type struct {
+	Kind     TypeKind
+	Name     string
+	Size     int
+	Align    int
+	Signed   bool
+	Volatile bool
+	Elem     *Type
+	Fields   []FieldInfo
+	Packed   bool
+}
+
+// FieldInfo describes a single resolved struct or class field.
+type FieldInfo struct {
+	Name   string
+	Type   *Type
+	Offset int
+}
+
+// IsGC reports whether values of this type are GC-managed heap references.
+func (t *Type) IsGC() bool {
+	return t != nil && t.Kind == KindClass
+}
+
+// IsInteger reports whether values of this type are integer primitives.
+func (t *Type) IsInteger() bool {
+	return t != nil && t.Kind == KindInt
+}
+
+// IsPointerLike reports whether values of this type are pointers, strings, or classes.
+func (t *Type) IsPointerLike() bool {
+	return t != nil && (t.Kind == KindPtr || t.Kind == KindString || t.Kind == KindClass)
+}
+
+func (t *Type) FieldByName(name string) (FieldInfo, bool) {
+	for _, f := range t.Fields {
+		if f.Name == name {
+			return f, true
+		}
+	}
+	return FieldInfo{}, false
+}
+
+func (t *Type) Equal(other *Type) bool {
+	if t == other {
+		return true
+	}
+	if t == nil || other == nil {
+		return false
+	}
+	if t.Kind != other.Kind {
+		return false
+	}
+	switch t.Kind {
+	case KindPtr:
+		return t.Elem.Equal(other.Elem)
+	case KindInt:
+		return t.Size == other.Size && t.Signed == other.Signed
+	case KindStruct, KindClass:
+		return t.Name == other.Name
+	default:
+		return true
+	}
+}
+
+func (t *Type) String() string {
+	if t == nil {
+		return "void"
+	}
+	if t.Kind == KindPtr {
+		if t.Volatile {
+			return "*volatile " + t.Elem.String()
+		}
+		return "*" + t.Elem.String()
+	}
+	return t.Name
+}
+
+// GCPointerOffsets returns the byte offsets of all GC-managed reference fields in a class.
+func (t *Type) GCPointerOffsets() []int {
+	var offsets []int
+	for _, f := range t.Fields {
+		if f.Type.Kind == KindClass {
+			offsets = append(offsets, f.Offset)
+		}
+	}
+	return offsets
+}
+
+// Builtin primitive types (x86_64 LP64).
+var (
+	VoidType   = &Type{Kind: KindVoid, Name: "void", Size: 0, Align: 1}
+	BoolType   = &Type{Kind: KindBool, Name: "bool", Size: 1, Align: 1}
+	I32Type    = &Type{Kind: KindInt, Name: "i32", Size: 4, Align: 4, Signed: true}
+	U8Type     = &Type{Kind: KindInt, Name: "u8", Size: 1, Align: 1, Signed: false}
+	U16Type    = &Type{Kind: KindInt, Name: "u16", Size: 2, Align: 2, Signed: false}
+	U32Type    = &Type{Kind: KindInt, Name: "u32", Size: 4, Align: 4, Signed: false}
+	U64Type    = &Type{Kind: KindInt, Name: "u64", Size: 8, Align: 8, Signed: false}
+	UsizeType  = &Type{Kind: KindInt, Name: "usize", Size: 8, Align: 8, Signed: false}
+	StringType = &Type{Kind: KindString, Name: "string", Size: 8, Align: 8}
+)
+
+// FuncInfo describes a resolved function declaration.
+type FuncInfo struct {
+	Decl       *ast.FuncDecl
+	Symbol     string // exported or extern C symbol name
+	Params     []*Type
+	Ret        *Type
+	IsNoGC     bool
+	IsEntry    bool
+	IsExtern   bool
+	HasGCLocal bool // true if any param or local variable is a GC class reference
+}
+
+// CheckedFile is the semantic analysis output consumed by code generation.
+type CheckedFile struct {
+	File      *ast.File
+	Types     map[string]*Type
+	Classes   []*Type
+	Funcs     map[string]*FuncInfo
+	FuncOrder []*FuncInfo
+	ExprTypes map[ast.Expr]*Type
+	VarTypes  map[*ast.VarStmt]*Type
+}
+
+type Checker struct {
+	out        *CheckedFile
+	scopes     []map[string]varEntry
+	curFunc    *FuncInfo
+	builtins   map[string]*Type
+	entryCount int
+}
+
+type varEntry struct {
+	typ     *Type
+	mutable bool
+}
+
+// Check performs semantic analysis and type checking on a parsed AST File.
+func Check(file *ast.File) (*CheckedFile, error) {
+	out := &CheckedFile{
+		File:      file,
+		Types:     make(map[string]*Type),
+		Funcs:     make(map[string]*FuncInfo),
+		ExprTypes: make(map[ast.Expr]*Type),
+		VarTypes:  make(map[*ast.VarStmt]*Type),
+	}
+	c := &Checker{
+		out: out,
+		builtins: map[string]*Type{
+			"void":   VoidType,
+			"bool":   BoolType,
+			"i32":    I32Type,
+			"u8":     U8Type,
+			"u16":    U16Type,
+			"u32":    U32Type,
+			"u64":    U64Type,
+			"usize":  UsizeType,
+			"string": StringType,
+		},
+	}
+
+	// Pass 1: register struct and class names.
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.StructDecl:
+			if _, exists := c.out.Types[d.Name]; exists {
+				return nil, fmt.Errorf("%s: duplicate type %q", d.Pos, d.Name)
+			}
+			_, packed := ast.HasAttr(d.Attrs, "packed")
+			c.out.Types[d.Name] = &Type{Kind: KindStruct, Name: d.Name, Packed: packed}
+		case *ast.ClassDecl:
+			if _, exists := c.out.Types[d.Name]; exists {
+				return nil, fmt.Errorf("%s: duplicate type %q", d.Pos, d.Name)
+			}
+			t := &Type{Kind: KindClass, Name: d.Name}
+			c.out.Types[d.Name] = t
+			c.out.Classes = append(c.out.Classes, t)
+		}
+	}
+
+	// Pass 2: resolve struct/class fields and compute layouts.
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.StructDecl:
+			if err := c.layoutType(c.out.Types[d.Name], d.Fields); err != nil {
+				return nil, err
+			}
+		case *ast.ClassDecl:
+			if err := c.layoutType(c.out.Types[d.Name], d.Fields); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// Pass 3: register function signatures.
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		if _, exists := c.out.Funcs[fn.Name]; exists {
+			return nil, fmt.Errorf("%s: duplicate function %q", fn.Pos, fn.Name)
+		}
+		_, isNoGC := ast.HasAttr(fn.Attrs, "nogc")
+		_, isEntry := ast.HasAttr(fn.Attrs, "entry")
+		extAttr, isExtern := ast.HasAttr(fn.Attrs, "extern")
+		if isEntry {
+			c.entryCount++
+			if c.entryCount > 1 {
+				return nil, fmt.Errorf("%s: multiple @entry functions declared", fn.Pos)
+			}
+		}
+		if isExtern && fn.Body != nil {
+			return nil, fmt.Errorf("%s: @extern function %q must not have a body", fn.Pos, fn.Name)
+		}
+		if !isExtern && fn.Body == nil {
+			return nil, fmt.Errorf("%s: function %q requires a body (or @extern)", fn.Pos, fn.Name)
+		}
+
+		sym := fn.Name
+		if isExtern && extAttr.Arg != "" {
+			sym = extAttr.Arg
+		}
+		if isEntry {
+			sym = "kmain"
+		}
+
+		params := make([]*Type, len(fn.Params))
+		hasGCLocal := false
+		for i, p := range fn.Params {
+			pt, err := c.resolveType(p.Type)
+			if err != nil {
+				return nil, err
+			}
+			params[i] = pt
+			if pt.IsGC() {
+				hasGCLocal = true
+			}
+		}
+		ret := VoidType
+		if fn.Ret != nil {
+			var err error
+			ret, err = c.resolveType(fn.Ret)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		info := &FuncInfo{
+			Decl:       fn,
+			Symbol:     sym,
+			Params:     params,
+			Ret:        ret,
+			IsNoGC:     isNoGC,
+			IsEntry:    isEntry,
+			IsExtern:   isExtern,
+			HasGCLocal: hasGCLocal,
+		}
+		c.out.Funcs[fn.Name] = info
+		c.out.FuncOrder = append(c.out.FuncOrder, info)
+	}
+
+	// Pass 4: type-check function bodies.
+	for _, info := range c.out.FuncOrder {
+		if info.IsExtern {
+			continue
+		}
+		c.curFunc = info
+		c.pushScope()
+		for i, p := range info.Decl.Params {
+			c.defineVar(p.Name, info.Params[i], false)
+		}
+		if err := c.checkBlock(info.Decl.Body); err != nil {
+			return nil, err
+		}
+		c.popScope()
+	}
+
+	return out, nil
+}
+
+func alignUp(n, align int) int {
+	if align <= 1 {
+		return n
+	}
+	rem := n % align
+	if rem == 0 {
+		return n
+	}
+	return n + (align - rem)
+}
+
+func (c *Checker) layoutType(t *Type, fields []ast.Field) error {
+	offset := 0
+	maxAlign := 1
+	for _, f := range fields {
+		ft, err := c.resolveType(f.Type)
+		if err != nil {
+			return err
+		}
+		if ft.Kind == KindVoid {
+			return fmt.Errorf("%s: field %q cannot have type void", f.Pos, f.Name)
+		}
+		fieldSize := ft.Size
+		fieldAlign := ft.Align
+		// Class references stored as fields are 8-byte pointers.
+		if ft.Kind == KindClass {
+			fieldSize = 8
+			fieldAlign = 8
+		}
+		if t.Packed {
+			fieldAlign = 1
+		}
+		offset = alignUp(offset, fieldAlign)
+		t.Fields = append(t.Fields, FieldInfo{Name: f.Name, Type: ft, Offset: offset})
+		offset += fieldSize
+		if fieldAlign > maxAlign {
+			maxAlign = fieldAlign
+		}
+	}
+	t.Size = alignUp(offset, maxAlign)
+	t.Align = maxAlign
+	return nil
+}
+
+func (c *Checker) resolveType(ref *ast.TypeRef) (*Type, error) {
+	if ref == nil {
+		return VoidType, nil
+	}
+	if ref.IsPtr {
+		elem, err := c.resolveType(ref.Elem)
+		if err != nil {
+			return nil, err
+		}
+		return &Type{
+			Kind:     KindPtr,
+			Name:     ref.String(),
+			Size:     8,
+			Align:    8,
+			Volatile: ref.Volatile,
+			Elem:     elem,
+		}, nil
+	}
+	if t, ok := c.builtins[ref.Name]; ok {
+		return t, nil
+	}
+	if t, ok := c.out.Types[ref.Name]; ok {
+		return t, nil
+	}
+	return nil, fmt.Errorf("%s: unknown type %q", ref.Pos, ref.Name)
+}
+
+func (c *Checker) pushScope() {
+	c.scopes = append(c.scopes, make(map[string]varEntry))
+}
+
+func (c *Checker) popScope() {
+	c.scopes = c.scopes[:len(c.scopes)-1]
+}
+
+func (c *Checker) defineVar(name string, typ *Type, mutable bool) {
+	c.scopes[len(c.scopes)-1][name] = varEntry{typ: typ, mutable: mutable}
+}
+
+func (c *Checker) lookupVar(name string) (varEntry, bool) {
+	for i := len(c.scopes) - 1; i >= 0; i-- {
+		if v, ok := c.scopes[i][name]; ok {
+			return v, true
+		}
+	}
+	return varEntry{}, false
+}
+
+func (c *Checker) checkBlock(blk *ast.Block) error {
+	c.pushScope()
+	defer c.popScope()
+	for _, st := range blk.Stmts {
+		if err := c.checkStmt(st); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Checker) checkStmt(st ast.Stmt) error {
+	switch s := st.(type) {
+	case *ast.VarStmt:
+		initType, err := c.checkExpr(s.Init)
+		if err != nil {
+			return err
+		}
+		varTyp := initType
+		if s.Type != nil {
+			varTyp, err = c.resolveType(s.Type)
+			if err != nil {
+				return err
+			}
+			if !c.isAssignable(varTyp, initType, s.Init) {
+				return fmt.Errorf("%s: cannot assign %s to %s", s.Pos, initType, varTyp)
+			}
+		} else if initType.Kind == KindVoid {
+			return fmt.Errorf("%s: cannot initialize variable %q with void", s.Pos, s.Name)
+		}
+		if varTyp.IsGC() {
+			c.curFunc.HasGCLocal = true
+		}
+		c.out.VarTypes[s] = varTyp
+		c.defineVar(s.Name, varTyp, s.Mutable)
+		return nil
+
+	case *ast.AssignStmt:
+		lhsType, err := c.checkExpr(s.Target)
+		if err != nil {
+			return err
+		}
+		rhsType, err := c.checkExpr(s.Value)
+		if err != nil {
+			return err
+		}
+		if id, ok := s.Target.(*ast.Ident); ok {
+			v, exists := c.lookupVar(id.Name)
+			if !exists {
+				return fmt.Errorf("%s: undefined variable %q", id.Pos, id.Name)
+			}
+			if !v.mutable {
+				return fmt.Errorf("%s: cannot assign to immutable variable %q", s.Pos, id.Name)
+			}
+		}
+		if !c.isAssignable(lhsType, rhsType, s.Value) {
+			return fmt.Errorf("%s: cannot assign %s to %s", s.Pos, rhsType, lhsType)
+		}
+		return nil
+
+	case *ast.ReturnStmt:
+		if s.Value == nil {
+			if c.curFunc.Ret.Kind != KindVoid {
+				return fmt.Errorf("%s: expected return value of type %s", s.Pos, c.curFunc.Ret)
+			}
+			return nil
+		}
+		vt, err := c.checkExpr(s.Value)
+		if err != nil {
+			return err
+		}
+		if !c.isAssignable(c.curFunc.Ret, vt, s.Value) {
+			return fmt.Errorf("%s: cannot return %s from function returning %s", s.Pos, vt, c.curFunc.Ret)
+		}
+		return nil
+
+	case *ast.IfStmt:
+		ct, err := c.checkExpr(s.Cond)
+		if err != nil {
+			return err
+		}
+		if ct.Kind != KindBool {
+			return fmt.Errorf("%s: if condition must be bool, got %s", s.Pos, ct)
+		}
+		if err := c.checkBlock(s.Then); err != nil {
+			return err
+		}
+		if s.Else != nil {
+			return c.checkBlock(s.Else)
+		}
+		return nil
+
+	case *ast.WhileStmt:
+		ct, err := c.checkExpr(s.Cond)
+		if err != nil {
+			return err
+		}
+		if ct.Kind != KindBool {
+			return fmt.Errorf("%s: while condition must be bool, got %s", s.Pos, ct)
+		}
+		return c.checkBlock(s.Body)
+
+	case *ast.ExprStmt:
+		_, err := c.checkExpr(s.Expr)
+		return err
+
+	default:
+		return fmt.Errorf("unsupported statement %T", st)
+	}
+}
+
+func (c *Checker) isAssignable(dst, src *Type, srcExpr ast.Expr) bool {
+	if dst.Equal(src) {
+		return true
+	}
+	// Allow integer literal coercion into any integer type for ergonomics.
+	if dst.IsInteger() {
+		if _, ok := srcExpr.(*ast.IntLit); ok {
+			return true
+		}
+	}
+	// Allow null into any pointer-like type.
+	if dst.IsPointerLike() {
+		if _, ok := srcExpr.(*ast.NullLit); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Checker) checkExpr(expr ast.Expr) (*Type, error) {
+	t, err := c.checkExprInner(expr)
+	if err != nil {
+		return nil, err
+	}
+	c.out.ExprTypes[expr] = t
+	return t, nil
+}
+
+func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
+	switch e := expr.(type) {
+	case *ast.IntLit:
+		return I32Type, nil
+	case *ast.StringLit:
+		return StringType, nil
+	case *ast.BoolLit:
+		return BoolType, nil
+	case *ast.NullLit:
+		return &Type{Kind: KindPtr, Name: "*void", Size: 8, Align: 8, Elem: VoidType}, nil
+	case *ast.Ident:
+		if v, ok := c.lookupVar(e.Name); ok {
+			return v.typ, nil
+		}
+		return nil, fmt.Errorf("%s: undefined variable %q", e.Pos, e.Name)
+
+	case *ast.NewExpr:
+		if c.curFunc.IsNoGC {
+			return nil, fmt.Errorf("%s: cannot allocate class %q inside @nogc function %q", e.Pos, e.TypeName, c.curFunc.Decl.Name)
+		}
+		t, ok := c.out.Types[e.TypeName]
+		if !ok || t.Kind != KindClass {
+			return nil, fmt.Errorf("%s: %q is not a class type", e.Pos, e.TypeName)
+		}
+		return t, nil
+
+	case *ast.FieldExpr:
+		objType, err := c.checkExpr(e.Object)
+		if err != nil {
+			return nil, err
+		}
+		base := objType
+		if base.Kind == KindPtr && (base.Elem.Kind == KindStruct || base.Elem.Kind == KindClass) {
+			base = base.Elem
+		}
+		if base.Kind != KindStruct && base.Kind != KindClass {
+			return nil, fmt.Errorf("%s: cannot access field %q on type %s", e.Pos, e.Field, objType)
+		}
+		f, ok := base.FieldByName(e.Field)
+		if !ok {
+			return nil, fmt.Errorf("%s: type %s has no field %q", e.Pos, base, e.Field)
+		}
+		return f.Type, nil
+
+	case *ast.CallExpr:
+		id, ok := e.Callee.(*ast.Ident)
+		if !ok {
+			return nil, fmt.Errorf("%s: only direct function calls are supported in v0.1", e.Pos)
+		}
+		fn, ok := c.out.Funcs[id.Name]
+		if !ok {
+			return nil, fmt.Errorf("%s: undefined function %q", id.Pos, id.Name)
+		}
+		if c.curFunc.IsNoGC && !fn.IsNoGC {
+			return nil, fmt.Errorf("%s: @nogc function %q cannot call non-@nogc function %q", e.Pos, c.curFunc.Decl.Name, fn.Decl.Name)
+		}
+		if len(e.Args) != len(fn.Params) {
+			return nil, fmt.Errorf("%s: function %q expects %d args, got %d", e.Pos, id.Name, len(fn.Params), len(e.Args))
+		}
+		for i, arg := range e.Args {
+			at, err := c.checkExpr(arg)
+			if err != nil {
+				return nil, err
+			}
+			if !c.isAssignable(fn.Params[i], at, arg) {
+				return nil, fmt.Errorf("%s: argument %d of %q: expected %s, got %s", arg.GetPos(), i+1, id.Name, fn.Params[i], at)
+			}
+		}
+		return fn.Ret, nil
+
+	case *ast.CastExpr:
+		src, err := c.checkExpr(e.Expr)
+		if err != nil {
+			return nil, err
+		}
+		dst, err := c.resolveType(e.Type)
+		if err != nil {
+			return nil, err
+		}
+		if (src.IsInteger() || src.IsPointerLike()) && (dst.IsInteger() || dst.IsPointerLike()) {
+			return dst, nil
+		}
+		return nil, fmt.Errorf("%s: invalid cast from %s to %s", e.Pos, src, dst)
+
+	case *ast.UnaryExpr:
+		et, err := c.checkExpr(e.Expr)
+		if err != nil {
+			return nil, err
+		}
+		switch e.Op {
+		case lexer.Minus:
+			if !et.IsInteger() {
+				return nil, fmt.Errorf("%s: unary '-' requires integer, got %s", e.Pos, et)
+			}
+			return et, nil
+		case lexer.Bang:
+			if et.Kind != KindBool {
+				return nil, fmt.Errorf("%s: unary '!' requires bool, got %s", e.Pos, et)
+			}
+			return BoolType, nil
+		case lexer.Star:
+			if et.Kind != KindPtr {
+				return nil, fmt.Errorf("%s: cannot dereference non-pointer type %s", e.Pos, et)
+			}
+			return et.Elem, nil
+		case lexer.Amp:
+			return &Type{Kind: KindPtr, Name: "*" + et.String(), Size: 8, Align: 8, Elem: et}, nil
+		default:
+			return nil, fmt.Errorf("%s: unsupported unary operator %s", e.Pos, e.Op)
+		}
+
+	case *ast.BinaryExpr:
+		lt, err := c.checkExpr(e.Left)
+		if err != nil {
+			return nil, err
+		}
+		rt, err := c.checkExpr(e.Right)
+		if err != nil {
+			return nil, err
+		}
+		switch e.Op {
+		case lexer.Plus, lexer.Minus, lexer.Star, lexer.Slash, lexer.Percent:
+			if lt.IsInteger() && rt.IsInteger() {
+				if lt.Size >= rt.Size {
+					return lt, nil
+				}
+				return rt, nil
+			}
+			if e.Op == lexer.Plus && lt.Kind == KindPtr && rt.IsInteger() {
+				return lt, nil
+			}
+			return nil, fmt.Errorf("%s: invalid operands for %s: %s and %s", e.Pos, e.Op, lt, rt)
+		case lexer.EqEq, lexer.BangEq:
+			if lt.Equal(rt) || (lt.IsInteger() && rt.IsInteger()) || (lt.IsPointerLike() && rt.IsPointerLike()) {
+				return BoolType, nil
+			}
+			return nil, fmt.Errorf("%s: cannot compare %s and %s", e.Pos, lt, rt)
+		case lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
+			if lt.IsInteger() && rt.IsInteger() {
+				return BoolType, nil
+			}
+			return nil, fmt.Errorf("%s: cannot order %s and %s", e.Pos, lt, rt)
+		case lexer.AmpAmp, lexer.PipePipe:
+			if lt.Kind == KindBool && rt.Kind == KindBool {
+				return BoolType, nil
+			}
+			return nil, fmt.Errorf("%s: logical operator %s requires bool operands", e.Pos, e.Op)
+		default:
+			return nil, fmt.Errorf("%s: unsupported binary operator %s", e.Pos, e.Op)
+		}
+
+	default:
+		return nil, fmt.Errorf("unsupported expression %T", expr)
+	}
+}

@@ -5,7 +5,7 @@ build/
 *.ssa
 *.s
 *.o
-orbisc
+/orbisc
 
 # Optional local third-party checkouts
 third_party/
