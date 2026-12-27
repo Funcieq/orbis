@@ -167,6 +167,7 @@ type FuncInfo struct {
 	IsNoGC     bool
 	IsEntry    bool
 	IsSyscall  bool
+	IsApEntry  bool
 	IsExtern   bool
 	HasGCLocal bool // true if any param or local variable is a GC class reference
 }
@@ -194,6 +195,7 @@ type Checker struct {
 	builtins       map[string]*Type
 	entryCount     int
 	syscallCount   int
+	apEntryCount   int
 	genericStructs map[string]*ast.StructDecl
 	genericClasses map[string]*ast.ClassDecl
 	genericFuncs   map[string]*ast.FuncDecl
@@ -441,6 +443,7 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		_, isNoGC := ast.HasAttr(fn.Attrs, "nogc")
 		_, isEntry := ast.HasAttr(fn.Attrs, "entry")
 		_, isSyscall := ast.HasAttr(fn.Attrs, "syscall")
+		_, isApEntry := ast.HasAttr(fn.Attrs, "ap_entry")
 		extAttr, isExtern := ast.HasAttr(fn.Attrs, "extern")
 		if isEntry {
 			if owner != nil {
@@ -466,6 +469,21 @@ func Check(file *ast.File) (*CheckedFile, error) {
 				return fmt.Errorf("%s: multiple @syscall functions declared", fn.Pos)
 			}
 		}
+		if isApEntry {
+			if owner != nil {
+				return fmt.Errorf("%s: method %q cannot be @ap_entry", fn.Pos, key)
+			}
+			if isEntry || isSyscall {
+				return fmt.Errorf("%s: function %q cannot combine @ap_entry with @entry or @syscall", fn.Pos, key)
+			}
+			if !isNoGC {
+				return fmt.Errorf("%s: @ap_entry function %q must be annotated with @nogc", fn.Pos, key)
+			}
+			c.apEntryCount++
+			if c.apEntryCount > 1 {
+				return fmt.Errorf("%s: multiple @ap_entry functions declared", fn.Pos)
+			}
+		}
 		if isExtern && fn.Body != nil {
 			return fmt.Errorf("%s: @extern function %q must not have a body", fn.Pos, key)
 		}
@@ -482,6 +500,9 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		}
 		if isSyscall {
 			sym = "orbis_user_syscall_handler"
+		}
+		if isApEntry {
+			sym = "orbis_user_ap_entry"
 		}
 
 		params := make([]*Type, len(fn.Params))
@@ -532,6 +553,15 @@ func Check(file *ast.File) (*CheckedFile, error) {
 			}
 		}
 
+		if isApEntry {
+			if len(params) != 1 || params[0] != U64Type {
+				return fmt.Errorf("%s: @ap_entry function %q must take a single u64 parameter (cpu_id)", fn.Pos, key)
+			}
+			if ret != VoidType {
+				return fmt.Errorf("%s: @ap_entry function %q must return void, got %s", fn.Pos, key, ret.Name)
+			}
+		}
+
 		info := &FuncInfo{
 			Decl:       fn,
 			Symbol:     sym,
@@ -540,6 +570,7 @@ func Check(file *ast.File) (*CheckedFile, error) {
 			IsNoGC:     isNoGC,
 			IsEntry:    isEntry,
 			IsSyscall:  isSyscall,
+			IsApEntry:  isApEntry,
 			IsExtern:   isExtern,
 			HasGCLocal: hasGCLocal,
 		}

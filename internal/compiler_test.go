@@ -834,3 +834,33 @@ fn fill(base: u64, n: u64): void {
 		t.Fatalf("expected no alloc8 inside loop body (must be hoisted to @start)\nIR:\n%s", ir)
 	}
 }
+
+func TestApEntryAttribute(t *testing.T) {
+	src := `
+module test
+@nogc
+@ap_entry
+fn ap_main(cpu_id: u64): void {
+	return
+}
+`
+	ir := compileIR(t, src)
+	if !strings.Contains(ir, "export function $orbis_user_ap_entry(l %arg_cpu_id)") {
+		t.Fatalf("expected exported $orbis_user_ap_entry symbol\nIR:\n%s", ir)
+	}
+
+	badNoGC := `
+module test
+@ap_entry
+fn ap_main(cpu_id: u64): void {
+	return
+}
+`
+	file, err := parser.Parse(badNoGC)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if _, err := sema.Check(file); err == nil || !strings.Contains(err.Error(), "@nogc") {
+		t.Fatalf("expected @nogc error for @ap_entry, got: %v", err)
+	}
+}
