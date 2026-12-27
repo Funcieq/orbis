@@ -1,6 +1,10 @@
 module kthread
 
 @nogc
+@extern("orbis_kthread_spawn")
+fn spawn(name: string, entry: fn(*u8): i64, arg: *u8): u64
+
+@nogc
 @extern("orbis_sched_yield")
 fn yield(): void
 
