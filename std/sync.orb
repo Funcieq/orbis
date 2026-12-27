@@ -1,0 +1,45 @@
+module sync
+
+@nogc
+@extern("orbis_spinlock_init")
+fn spin_init(lock: *u32): void
+
+@nogc
+@extern("orbis_spinlock_lock")
+fn spin_lock(lock: *u32): void
+
+@nogc
+@extern("orbis_spinlock_trylock")
+fn spin_trylock(lock: *u32): bool
+
+@nogc
+@extern("orbis_spinlock_unlock")
+fn spin_unlock(lock: *u32): void
+
+@nogc
+@extern("orbis_spinlock_lock_irqsave")
+fn spin_lock_irqsave(lock: *u32): u64
+
+@nogc
+@extern("orbis_spinlock_unlock_irqrestore")
+fn spin_unlock_irqrestore(lock: *u32, flags: u64): void
+
+@nogc
+@extern("orbis_mutex_init")
+fn mutex_init(mutex: *u64): void
+
+@nogc
+@extern("orbis_mutex_lock")
+fn mutex_lock(mutex: *u64): void
+
+@nogc
+@extern("orbis_mutex_trylock")
+fn mutex_trylock(mutex: *u64): bool
+
+@nogc
+@extern("orbis_mutex_unlock")
+fn mutex_unlock(mutex: *u64): void
+
+@nogc
+@extern("orbis_sync_demo")
+fn demo(): void
