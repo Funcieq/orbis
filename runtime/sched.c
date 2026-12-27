@@ -1,6 +1,7 @@
 #include <stddef.h>
 
 #include "gc.h"
+#include "interrupts.h"
 #include "io.h"
 #include "pmm.h"
 #include "sched.h"
@@ -8,12 +9,14 @@
 #define SCHED_MAX_TASKS   16
 #define SCHED_STACK_PAGES 4ULL /* 16 KiB per task */
 #define SCHED_STACK_SIZE  (SCHED_STACK_PAGES * ORBIS_PAGE_SIZE)
+#define KTHREAD_NAME_MAX  32
 
 typedef enum TaskState {
     TASK_FREE = 0,
     TASK_READY = 1,
     TASK_RUNNING = 2,
-    TASK_DONE = 3,
+    TASK_SLEEPING = 3,
+    TASK_DONE = 4,
 } TaskState;
 
 typedef struct Task {
@@ -22,7 +25,12 @@ typedef struct Task {
     uint64_t rsp;
     uint64_t stack_phys;
     GcFrame *gc_top;
-    OrbisTaskFn entry;
+    OrbisTaskFn task_entry;
+    OrbisKthreadFn kt_entry;
+    void *kt_arg;
+    int64_t exit_code;
+    uint64_t wake_tick;
+    char name[KTHREAD_NAME_MAX];
 } Task;
 
 extern void orbis_context_switch(uint64_t *old_rsp, uint64_t new_rsp);
@@ -32,15 +40,28 @@ static uint64_t current_idx = 0;
 static uint64_t next_task_id = 1;
 static uint64_t switch_count = 0;
 
+static void copy_name(char *dst, const char *src) {
+    if (!src) {
+        src = "kthread";
+    }
+    uint64_t i = 0;
+    while (i + 1 < KTHREAD_NAME_MAX && src[i]) {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
 static void task_trampoline(void) {
-    OrbisTaskFn fn = tasks[current_idx].entry;
-    if (fn) {
-        fn();
+    Task *t = &tasks[current_idx];
+    if (t->kt_entry) {
+        int64_t rc = t->kt_entry(t->kt_arg);
+        orbis_kthread_exit(rc);
     }
-    tasks[current_idx].state = TASK_DONE;
-    for (;;) {
-        orbis_sched_yield();
+    if (t->task_entry) {
+        t->task_entry();
     }
+    orbis_kthread_exit(0);
 }
 
 void orbis_sched_init(void) {
@@ -50,20 +71,23 @@ void orbis_sched_init(void) {
         tasks[i].rsp = 0;
         tasks[i].stack_phys = 0;
         tasks[i].gc_top = NULL;
-        tasks[i].entry = NULL;
+        tasks[i].task_entry = NULL;
+        tasks[i].kt_entry = NULL;
+        tasks[i].kt_arg = NULL;
+        tasks[i].exit_code = 0;
+        tasks[i].wake_tick = 0;
+        tasks[i].name[0] = '\0';
     }
-    /* Slot 0 represents the boot / kernel main task. */
+    /* Slot 0 represents the boot / kernel main thread. */
     tasks[0].id = 0;
     tasks[0].state = TASK_RUNNING;
     tasks[0].gc_top = orbis_gc_top;
+    copy_name(tasks[0].name, "kernel");
     current_idx = 0;
     switch_count = 0;
 }
 
-uint64_t orbis_sched_spawn(OrbisTaskFn fn) {
-    if (!fn) {
-        return 0;
-    }
+static uint64_t alloc_task_slot(const char *name, OrbisTaskFn task_fn, OrbisKthreadFn kt_fn, void *arg) {
     uint64_t slot = 0;
     for (uint64_t i = 1; i < SCHED_MAX_TASKS; i++) {
         if (tasks[i].state == TASK_FREE || tasks[i].state == TASK_DONE) {
@@ -100,11 +124,76 @@ uint64_t orbis_sched_spawn(OrbisTaskFn fn) {
     tasks[slot].rsp = (uint64_t)sp;
     tasks[slot].stack_phys = stack_phys;
     tasks[slot].gc_top = NULL;
-    tasks[slot].entry = fn;
+    tasks[slot].task_entry = task_fn;
+    tasks[slot].kt_entry = kt_fn;
+    tasks[slot].kt_arg = arg;
+    tasks[slot].exit_code = 0;
+    tasks[slot].wake_tick = 0;
+    copy_name(tasks[slot].name, name);
     return tasks[slot].id;
 }
 
+uint64_t orbis_sched_spawn(OrbisTaskFn fn) {
+    if (!fn) {
+        return 0;
+    }
+    return alloc_task_slot("task", fn, NULL, NULL);
+}
+
+uint64_t orbis_kthread_spawn(const char *name, OrbisKthreadFn fn, void *arg) {
+    if (!fn) {
+        return 0;
+    }
+    return alloc_task_slot(name, NULL, fn, arg);
+}
+
+void orbis_kthread_exit(int64_t code) {
+    tasks[current_idx].exit_code = code;
+    tasks[current_idx].state = TASK_DONE;
+    for (;;) {
+        orbis_sched_yield();
+    }
+}
+
+static void wake_sleeping_tasks(void) {
+    uint64_t now = orbis_timer_ticks();
+    for (uint64_t i = 0; i < SCHED_MAX_TASKS; i++) {
+        if (tasks[i].state == TASK_SLEEPING && now >= tasks[i].wake_tick) {
+            tasks[i].state = TASK_READY;
+        }
+    }
+}
+
+int orbis_kthread_join(uint64_t id, int64_t *out_code) {
+    uint64_t slot = SCHED_MAX_TASKS;
+    for (uint64_t i = 1; i < SCHED_MAX_TASKS; i++) {
+        if (tasks[i].id == id && tasks[i].state != TASK_FREE) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot == SCHED_MAX_TASKS) {
+        return 0;
+    }
+    while (tasks[slot].state != TASK_DONE) {
+        orbis_sched_yield();
+    }
+    if (out_code) {
+        *out_code = tasks[slot].exit_code;
+    }
+    return 1;
+}
+
+void orbis_kthread_sleep_ms(uint64_t ms) {
+    uint64_t ticks_needed = (ms + 9ULL) / 10ULL; /* PIT runs at 100 Hz (10 ms/tick) */
+    tasks[current_idx].wake_tick = orbis_timer_ticks() + ticks_needed;
+    tasks[current_idx].state = TASK_SLEEPING;
+    orbis_sched_yield();
+}
+
 void orbis_sched_yield(void) {
+    wake_sleeping_tasks();
+
     uint64_t prev = current_idx;
     uint64_t next = prev;
 
@@ -139,7 +228,7 @@ uint64_t orbis_sched_current_id(void) {
 uint64_t orbis_sched_task_count(void) {
     uint64_t n = 0;
     for (uint64_t i = 0; i < SCHED_MAX_TASKS; i++) {
-        if (tasks[i].state == TASK_READY || tasks[i].state == TASK_RUNNING) {
+        if (tasks[i].state == TASK_READY || tasks[i].state == TASK_RUNNING || tasks[i].state == TASK_SLEEPING) {
             n++;
         }
     }
@@ -150,19 +239,46 @@ uint64_t orbis_sched_switches(void) {
     return switch_count;
 }
 
+uint64_t orbis_kthread_max_slots(void) {
+    return SCHED_MAX_TASKS;
+}
+
+uint64_t orbis_kthread_id_at(uint64_t slot) {
+    if (slot >= SCHED_MAX_TASKS || tasks[slot].state == TASK_FREE) {
+        return 0;
+    }
+    return tasks[slot].id;
+}
+
+const char *orbis_kthread_name_at(uint64_t slot) {
+    if (slot >= SCHED_MAX_TASKS || tasks[slot].state == TASK_FREE) {
+        return "";
+    }
+    return tasks[slot].name;
+}
+
+const char *orbis_kthread_state_at(uint64_t slot) {
+    if (slot >= SCHED_MAX_TASKS) {
+        return "free";
+    }
+    switch (tasks[slot].state) {
+    case TASK_READY:    return "ready";
+    case TASK_RUNNING:  return "running";
+    case TASK_SLEEPING: return "sleeping";
+    case TASK_DONE:     return "done";
+    default:            return "free";
+    }
+}
+
 static volatile int demo_log_pos = 0;
 static char demo_log[5];
 
-static void demo_task_a(void) {
-    demo_log[demo_log_pos++] = 'A';
+static int64_t demo_kthread_worker(void *arg) {
+    char ch = *(char *)arg;
+    demo_log[demo_log_pos++] = ch;
     orbis_sched_yield();
-    demo_log[demo_log_pos++] = 'A';
-}
-
-static void demo_task_b(void) {
-    demo_log[demo_log_pos++] = 'B';
-    orbis_sched_yield();
-    demo_log[demo_log_pos++] = 'B';
+    demo_log[demo_log_pos++] = ch;
+    return (int64_t)ch;
 }
 
 void orbis_sched_demo(void) {
@@ -170,15 +286,18 @@ void orbis_sched_demo(void) {
     for (int i = 0; i < 5; i++) {
         demo_log[i] = '\0';
     }
-    orbis_sched_spawn(demo_task_a);
-    orbis_sched_spawn(demo_task_b);
-    /* Yield until both worker tasks finish cleanly. */
-    while (orbis_sched_task_count() > 1) {
-        orbis_sched_yield();
-    }
-    if (demo_log[0] == 'A' && demo_log[1] == 'B' && demo_log[2] == 'A' && demo_log[3] == 'B') {
-        orbis_serial_write("SCHED OK (interleaved ABAB)\n");
+    static char ch_a = 'A';
+    static char ch_b = 'B';
+    uint64_t ta = orbis_kthread_spawn("demo_a", demo_kthread_worker, &ch_a);
+    uint64_t tb = orbis_kthread_spawn("demo_b", demo_kthread_worker, &ch_b);
+    int64_t ra = 0;
+    int64_t rb = 0;
+    orbis_kthread_join(ta, &ra);
+    orbis_kthread_join(tb, &rb);
+    if (demo_log[0] == 'A' && demo_log[1] == 'B' && demo_log[2] == 'A' && demo_log[3] == 'B' &&
+        ra == 'A' && rb == 'B') {
+        orbis_serial_write("KTHREAD OK (interleaved ABAB, join ok)\n");
     } else {
-        orbis_serial_write("SCHED FAIL\n");
+        orbis_serial_write("KTHREAD FAIL\n");
     }
 }

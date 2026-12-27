@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 typedef void (*OrbisTaskFn)(void);
+typedef int64_t (*OrbisKthreadFn)(void *arg);
 
 void orbis_sched_init(void);
 uint64_t orbis_sched_spawn(OrbisTaskFn fn);
@@ -12,5 +13,15 @@ uint64_t orbis_sched_current_id(void);
 uint64_t orbis_sched_task_count(void);
 uint64_t orbis_sched_switches(void);
 void orbis_sched_demo(void);
+
+/* Kernel thread (kthread) API */
+uint64_t orbis_kthread_spawn(const char *name, OrbisKthreadFn fn, void *arg);
+void orbis_kthread_exit(int64_t code);
+int orbis_kthread_join(uint64_t id, int64_t *out_code);
+void orbis_kthread_sleep_ms(uint64_t ms);
+uint64_t orbis_kthread_max_slots(void);
+uint64_t orbis_kthread_id_at(uint64_t slot);
+const char *orbis_kthread_name_at(uint64_t slot);
+const char *orbis_kthread_state_at(uint64_t slot);
 
 #endif /* ORBIS_SCHED_H */
