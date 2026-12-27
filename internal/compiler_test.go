@@ -578,3 +578,36 @@ fn main(): void {
 		}
 	}
 }
+
+func TestTempRootingInCallArgs(t *testing.T) {
+	src := `
+module test
+class Item {
+	val: i32
+}
+
+fn pair(a: Item, b: Item): void {}
+
+@entry
+fn main(): void {
+	pair(new Item(), new Item())
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"%__gc_frame =l alloc8 32",
+		"storel %__gc_frame, $orbis_gc_top",
+		"call $pair(",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in temp-rooted IR\nIR:\n%s", want, ir)
+		}
+	}
+	// Verify both temporary GC allocations are pinned into the shadow stack before calling pair.
+	firstAlloc := strings.Index(ir, "call $orbis_gc_alloc(")
+	secondAlloc := strings.Index(ir[firstAlloc+1:], "call $orbis_gc_alloc(") + firstAlloc + 1
+	pinBetween := strings.Contains(ir[firstAlloc:secondAlloc], "add %__gc_frame, 16")
+	if !pinBetween {
+		t.Fatalf("expected first temporary GC arg to be rooted before second allocation\nIR:\n%s", ir)
+	}
+}

@@ -35,11 +35,12 @@ type emitter struct {
 	nextLbl   int
 	curFunc   *sema.FuncInfo
 	locals    map[string]*localSlot
-	gcFrame   string
-	gcPrev    string
-	gcSlots   int
-	defers    []ast.Expr
-	curIsTerm bool
+	gcFrame     string
+	gcPrev      string
+	gcSlots     int
+	gcTempSlots int
+	defers      []ast.Expr
+	curIsTerm   bool
 }
 
 func (e *emitter) tmp() string {
@@ -159,6 +160,49 @@ func (e *emitter) countGCSlots(fn *sema.FuncInfo) int {
 			n++
 		}
 	}
+	var walkExpr func(ex ast.Expr)
+	walkExpr = func(ex ast.Expr) {
+		if ex == nil {
+			return
+		}
+		switch x := ex.(type) {
+		case *ast.CallExpr:
+			if len(x.Args) > 1 {
+				for _, a := range x.Args {
+					if t, ok := e.cf.ExprTypes[a]; ok && t.IsGC() {
+						n++
+					}
+					walkExpr(a)
+				}
+			} else {
+				for _, a := range x.Args {
+					walkExpr(a)
+				}
+			}
+		case *ast.FieldExpr:
+			walkExpr(x.Object)
+		case *ast.BinaryExpr:
+			walkExpr(x.Left)
+			walkExpr(x.Right)
+		case *ast.UnaryExpr:
+			walkExpr(x.Expr)
+		case *ast.CastExpr:
+			walkExpr(x.Expr)
+		case *ast.IndexExpr:
+			walkExpr(x.Object)
+			walkExpr(x.Index)
+		case *ast.SliceExpr:
+			walkExpr(x.Object)
+			walkExpr(x.Start)
+			walkExpr(x.End)
+		case *ast.ArrayLit:
+			for _, el := range x.Elems {
+				walkExpr(el)
+			}
+		case *ast.ResultExpr:
+			walkExpr(x.Value)
+		}
+	}
 	var walk func(blk *ast.Block)
 	walk = func(blk *ast.Block) {
 		for _, st := range blk.Stmts {
@@ -167,20 +211,41 @@ func (e *emitter) countGCSlots(fn *sema.FuncInfo) int {
 				if t, ok := e.cf.VarTypes[s]; ok && t.IsGC() {
 					n++
 				}
+				walkExpr(s.Init)
+			case *ast.AssignStmt:
+				walkExpr(s.Target)
+				walkExpr(s.Value)
+			case *ast.ReturnStmt:
+				walkExpr(s.Value)
+			case *ast.ExprStmt:
+				walkExpr(s.Expr)
+			case *ast.DeferStmt:
+				walkExpr(s.Expr)
 			case *ast.IfStmt:
+				walkExpr(s.Cond)
 				walk(s.Then)
 				if s.Else != nil {
 					walk(s.Else)
 				}
 			case *ast.WhileStmt:
+				walkExpr(s.Cond)
 				walk(s.Body)
 			case *ast.ForRangeStmt:
+				walkExpr(s.Start)
+				walkExpr(s.End)
 				walk(s.Body)
 			case *ast.ForEachStmt:
 				if it, ok := e.cf.ExprTypes[s.Iterable]; ok && it.Elem != nil && it.Elem.IsGC() {
 					n++
 				}
+				walkExpr(s.Iterable)
 				walk(s.Body)
+			case *ast.MatchStmt:
+				walkExpr(s.Subject)
+				for _, arm := range s.Arms {
+					walkExpr(arm.Pattern)
+					walk(arm.Body)
+				}
 			}
 		}
 	}
@@ -196,6 +261,7 @@ func (e *emitter) emitFunc(fn *sema.FuncInfo) error {
 	e.gcFrame = ""
 	e.gcPrev = ""
 	e.gcSlots = 0
+	e.gcTempSlots = 0
 	e.defers = nil
 	e.curIsTerm = false
 
@@ -706,6 +772,45 @@ func (e *emitter) emitIndexAddr(ie *ast.IndexExpr) (string, *sema.Type, error) {
 	return addr, elemType, nil
 }
 
+func (e *emitter) pinGCTemp(val string) string {
+	if e.gcFrame == "" {
+		return val
+	}
+	slotIdx := e.gcSlots
+	e.gcSlots++
+	rootAddr := e.tmp()
+	e.out.WriteString(fmt.Sprintf("\t%s =l add %s, %d\n", rootAddr, e.gcFrame, 16+8*slotIdx))
+	e.out.WriteString(fmt.Sprintf("\tstorel %s, %s\n", val, rootAddr))
+	return rootAddr
+}
+
+func (e *emitter) emitRootedCallArgs(args []ast.Expr, paramTypes []*sema.Type) ([]string, error) {
+	vals := make([]string, len(args))
+	roots := make([]string, len(args))
+	for i, a := range args {
+		v, err := e.emitExpr(a)
+		if err != nil {
+			return nil, err
+		}
+		vals[i] = v
+		// Pin GC arguments into the shadow stack when subsequent args may trigger GC.
+		if len(args) > 1 && e.gcFrame != "" && paramTypes[i].IsGC() {
+			roots[i] = e.pinGCTemp(v)
+		}
+	}
+	parts := make([]string, len(args))
+	for i := range args {
+		v := vals[i]
+		if roots[i] != "" {
+			reloaded := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", reloaded, roots[i]))
+			v = reloaded
+		}
+		parts[i] = fmt.Sprintf("%s %s", qbeType(paramTypes[i]), v)
+	}
+	return parts, nil
+}
+
 func (e *emitter) emitListMethod(listType *sema.Type, fe *ast.FieldExpr, args []ast.Expr) (string, error) {
 	elemType := listType.Elem
 	elemSize := elemType.Size
@@ -1045,13 +1150,9 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 			}
 		}
 		if fn, ok := e.cf.ModuleCalls[ex]; ok {
-			argParts := make([]string, len(ex.Args))
-			for i, a := range ex.Args {
-				v, err := e.emitExpr(a)
-				if err != nil {
-					return "", err
-				}
-				argParts[i] = fmt.Sprintf("%s %s", qbeType(fn.Params[i]), v)
+			argParts, err := e.emitRootedCallArgs(ex.Args, fn.Params)
+			if err != nil {
+				return "", err
 			}
 			if fn.Ret.Kind == sema.KindVoid {
 				e.out.WriteString(fmt.Sprintf("\tcall $%s(%s)\n", fn.Symbol, strings.Join(argParts, ", ")))
@@ -1078,15 +1179,11 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 					return "", err
 				}
 			}
-			argParts := make([]string, len(ex.Args)+1)
-			argParts[0] = fmt.Sprintf("%s %s", qbeType(method.Params[0]), selfVal)
-			for i, a := range ex.Args {
-				v, err := e.emitExpr(a)
-				if err != nil {
-					return "", err
-				}
-				argParts[i+1] = fmt.Sprintf("%s %s", qbeType(method.Params[i+1]), v)
+			restParts, err := e.emitRootedCallArgs(ex.Args, method.Params[1:])
+			if err != nil {
+				return "", err
 			}
+			argParts := append([]string{fmt.Sprintf("%s %s", qbeType(method.Params[0]), selfVal)}, restParts...)
 			if method.Ret.Kind == sema.KindVoid {
 				e.out.WriteString(fmt.Sprintf("\tcall $%s(%s)\n", method.Symbol, strings.Join(argParts, ", ")))
 				return "", nil
@@ -1097,13 +1194,9 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		}
 		id := ex.Callee.(*ast.Ident)
 		fn := e.cf.Funcs[id.Name]
-		argParts := make([]string, len(ex.Args))
-		for i, a := range ex.Args {
-			v, err := e.emitExpr(a)
-			if err != nil {
-				return "", err
-			}
-			argParts[i] = fmt.Sprintf("%s %s", qbeType(fn.Params[i]), v)
+		argParts, err := e.emitRootedCallArgs(ex.Args, fn.Params)
+		if err != nil {
+			return "", err
 		}
 		if fn.Ret.Kind == sema.KindVoid {
 			e.out.WriteString(fmt.Sprintf("\tcall $%s(%s)\n", fn.Symbol, strings.Join(argParts, ", ")))
