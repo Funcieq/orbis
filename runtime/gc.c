@@ -267,3 +267,28 @@ uint64_t orbis_gc_collections(void) {
 uint64_t orbis_gc_heap_bytes(void) {
     return gc_heap_total;
 }
+
+static size_t gc_strlen(const char *s) {
+    size_t n = 0;
+    if (!s) {
+        return 0;
+    }
+    while (s[n]) {
+        n++;
+    }
+    return n;
+}
+
+const char *orbis_str_concat(const char *a, const char *b) {
+    size_t la = gc_strlen(a);
+    size_t lb = gc_strlen(b);
+    char *out = (char *)orbis_gc_alloc((uint64_t)(la + lb + 1), NULL);
+    for (size_t i = 0; i < la; i++) {
+        out[i] = a[i];
+    }
+    for (size_t i = 0; i < lb; i++) {
+        out[la + i] = b[i];
+    }
+    out[la + lb] = '\0';
+    return out;
+}

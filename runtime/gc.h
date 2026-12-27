@@ -36,5 +36,6 @@ uint64_t orbis_gc_live_bytes(void);
 uint64_t orbis_gc_live_objects(void);
 uint64_t orbis_gc_collections(void);
 uint64_t orbis_gc_heap_bytes(void);
+const char *orbis_str_concat(const char *a, const char *b);
 
 #endif /* ORBIS_GC_H */
