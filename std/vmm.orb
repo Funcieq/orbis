@@ -1,0 +1,27 @@
+module vmm
+
+@nogc
+@extern("orbis_vmm_cr3")
+fn cr3(): u64
+
+@nogc
+@extern("orbis_vmm_map")
+fn map(virt: u64, phys: u64, flags: u64): bool
+
+@nogc
+@extern("orbis_vmm_unmap")
+fn unmap(virt: u64): void
+
+@nogc
+@extern("orbis_vmm_virt_to_phys")
+fn virt_to_phys(virt: u64): u64
+
+@nogc
+fn flag_write(): u64 {
+    return 2
+}
+
+@nogc
+fn flag_user(): u64 {
+    return 4
+}
