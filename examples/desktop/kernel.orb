@@ -6,6 +6,7 @@ import disk
 import fat32
 import fb
 import fmt
+import font
 import fs
 import gc
 import input
@@ -226,6 +227,11 @@ fn show_gui_demo(): void {
 
     c.clear(desktop)
     c.draw_window(wx, wy, ww, wh, 26, win_bg, win_bar, border)
+    let f_big = font.default()
+    let f_ui = font.compact()
+    c.draw_string(f_ui, wx + 60, wy + 9, "NovaOS Canvas  |  font8x16 + font8x8", fb.rgb(226, 232, 240), 1)
+    c.draw_string(f_big, wx + 28, wy + 52, "Hello, Orbis!", border, 2)
+    c.draw_string(f_ui, wx + 28, wy + 98, "Left-click: draw with emerald brush\nRight-click: return to shell", fb.rgb(148, 163, 184), 1)
     c.draw_circle(wx + ww - 60, wy + wh - 60, 28, fb.rgb(56, 189, 248))
     c.display()
 
