@@ -5,6 +5,7 @@
 #include "interrupts.h"
 #include "io.h"
 #include "limine.h"
+#include "pci.h"
 #include "pmm.h"
 #include "ramfs.h"
 #include "vmm.h"
@@ -61,6 +62,7 @@ void _start(void) {
 
     orbis_gc_init();
     orbis_fs_init();
+    orbis_pci_init();
     __asm__ volatile ("sti");
     kmain();
     orbis_halt();
