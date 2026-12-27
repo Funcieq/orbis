@@ -90,9 +90,9 @@ iso: $(KERNEL_ELF) tools/limine.conf
 run: iso
 	$(QEMU) -cdrom $(ISO_FILE) -serial stdio -display none -no-reboot
 
-elf-demo: $(ORBISC) $(RUNTIME_OBJS) $(patsubst runtime/%.s,build/rt_%.o,$(RUNTIME_ASMS)) examples/elf_loader/hello_user.s examples/elf_loader/user.ld examples/elf_loader/kernel.orb examples/elf_loader/limine.conf
+elf-demo: $(ORBISC) $(RUNTIME_OBJS) $(patsubst runtime/%.s,build/rt_%.o,$(RUNTIME_ASMS)) examples/elf_loader/hello_user.s tools/user.ld examples/elf_loader/kernel.orb
 	$(AS) --64 -o build/hello_user.o examples/elf_loader/hello_user.s
-	$(LD) -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -T examples/elf_loader/user.ld -o build/hello_user.elf build/hello_user.o
+	$(LD) -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 -T tools/user.ld -o build/hello_user.elf build/hello_user.o
 	./$(ORBISC) -I std -o build/elf_demo.ssa examples/elf_loader/kernel.orb
 	$(QBE) -t amd64_sysv -o build/elf_demo.s build/elf_demo.ssa
 	$(AS) --64 -o build/elf_demo.o build/elf_demo.s
@@ -101,7 +101,7 @@ elf-demo: $(ORBISC) $(RUNTIME_OBJS) $(patsubst runtime/%.s,build/rt_%.o,$(RUNTIM
 	@mkdir -p build/elf_iso_root/boot/limine build/elf_iso_root/EFI/BOOT
 	cp build/elf_demo.elf build/elf_iso_root/boot/kernel.elf
 	cp build/hello_user.elf build/elf_iso_root/boot/hello_user.elf
-	cp examples/elf_loader/limine.conf build/elf_iso_root/boot/limine/limine.conf
+	@printf 'timeout: 0\nserial: yes\n\n/Orbis ELF64 Loader Demo\n    protocol: limine\n    path: boot():/boot/kernel.elf\n    module_path: boot():/boot/hello_user.elf\n' > build/elf_iso_root/boot/limine/limine.conf
 	cp $(LIMINE_DIR)/limine-bios.sys $(LIMINE_DIR)/limine-bios-cd.bin $(LIMINE_DIR)/limine-uefi-cd.bin build/elf_iso_root/boot/limine/
 	cp $(LIMINE_DIR)/BOOTX64.EFI $(LIMINE_DIR)/BOOTIA32.EFI build/elf_iso_root/EFI/BOOT/
 	$(XORRISO) -as mkisofs -R -r -J \
