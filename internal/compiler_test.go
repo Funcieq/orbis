@@ -316,3 +316,40 @@ fn bad(name: string): string {
 		t.Fatalf("expected @nogc error on string concat, got: %v", err)
 	}
 }
+
+func TestGenericFuncAndClassWithGCTypeInfo(t *testing.T) {
+	src := `
+module test
+class Node {
+	value: i32
+}
+
+class Box<T> {
+	item: T
+}
+
+@nogc
+fn identity<T>(x: T): T {
+	return x
+}
+
+@entry
+fn main(): void {
+	let n = identity<i32>(42)
+	let b = new Box<Node>()
+	b.item = new Node()
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"export function w $identity__i32(w %arg_x)",
+		"call $identity__i32(w 42)",
+		"data $__gcoff_Box__Node = { l 0 }",
+		"data $__typeinfo_Box__Node = { l $Box__Node_name, l 8, l 1, l $__gcoff_Box__Node }",
+		"call $orbis_gc_alloc(l 8, l $__typeinfo_Box__Node)",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in generic IR\nIR:\n%s", want, ir)
+		}
+	}
+}
