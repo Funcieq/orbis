@@ -147,6 +147,7 @@ class Fat32 {
     num_fats: u64
     fat_size: u64
     root_cluster: u64
+    cwd_cluster: u64
     fat_lba: u64
     data_lba: u64
     buf: u64
@@ -221,6 +222,7 @@ class Fat32 {
         self.num_fats = rd8(self.buf, 16)
         self.fat_size = rd32(self.buf, 36)
         self.root_cluster = rd32(self.buf, 44)
+        self.cwd_cluster = self.root_cluster
         self.fat_lba = self.part_lba + self.reserved_sectors
         self.data_lba = self.fat_lba + self.num_fats * self.fat_size
         self.mounted = true
@@ -292,12 +294,12 @@ class Fat32 {
         }
     }
 
-    fn list_root(self): List<string> {
+    fn list_dir(self, dir_cluster: u64): List<string> {
         let out = new List<string>()
         if !self.mounted {
             return out
         }
-        var cluster = self.root_cluster
+        var cluster = dir_cluster
         while cluster >= 2 && cluster < 0x0FFFFFF8 {
             let lba_base = self.cluster_to_lba(cluster)
             var s: u64 = 0
@@ -328,12 +330,20 @@ class Fat32 {
         return out
     }
 
+    fn list_root(self): List<string> {
+        return self.list_dir(self.root_cluster)
+    }
+
+    fn list_cwd(self): List<string> {
+        return self.list_dir(self.cwd_cluster)
+    }
+
     @nogc
-    fn find_root_entry(self, query: string, out_lba: *u64, out_idx: *u64, out_cluster: *u64, out_size: *u64): bool {
+    fn find_entry_in(self, dir_cluster: u64, query: string, out_lba: *u64, out_idx: *u64, out_cluster: *u64, out_size: *u64, out_attr: *u64): bool {
         if !self.mounted {
             return false
         }
-        var cluster = self.root_cluster
+        var cluster = dir_cluster
         while cluster >= 2 && cluster < 0x0FFFFFF8 {
             let lba_base = self.cluster_to_lba(cluster)
             var s: u64 = 0
@@ -350,7 +360,7 @@ class Fat32 {
                         return false
                     }
                     let attr = rd8(eaddr, 11)
-                    if first != 0xE5 && attr != 0x0F && (attr & 0x18) == 0 {
+                    if first != 0xE5 && attr != 0x0F && (attr & 0x08) == 0 {
                         let nlen = format_83(eaddr, self.scratch)
                         if name_eq_ci(self.scratch, nlen, query) {
                             let hi = rd16(eaddr, 20)
@@ -359,6 +369,7 @@ class Fat32 {
                             *out_idx = ei
                             *out_cluster = (hi << 16) | lo
                             *out_size = rd32(eaddr, 28)
+                            *out_attr = attr
                             return true
                         }
                     }
@@ -372,12 +383,26 @@ class Fat32 {
     }
 
     @nogc
+    fn is_dir(self, name: string): bool {
+        var lba: u64 = 0
+        var idx: u64 = 0
+        var c: u64 = 0
+        var sz: u64 = 0
+        var attr: u64 = 0
+        if !self.find_entry_in(self.cwd_cluster, name, &lba, &idx, &c, &sz, &attr) {
+            return false
+        }
+        return (attr & 0x10) != 0
+    }
+
+    @nogc
     fn exists(self, name: string): bool {
         var lba: u64 = 0
         var idx: u64 = 0
         var c: u64 = 0
         var sz: u64 = 0
-        return self.find_root_entry(name, &lba, &idx, &c, &sz)
+        var attr: u64 = 0
+        return self.find_entry_in(self.cwd_cluster, name, &lba, &idx, &c, &sz, &attr)
     }
 
     @nogc
@@ -386,7 +411,8 @@ class Fat32 {
         var idx: u64 = 0
         var c: u64 = 0
         var sz: u64 = 0
-        if !self.find_root_entry(name, &lba, &idx, &c, &sz) {
+        var attr: u64 = 0
+        if !self.find_entry_in(self.cwd_cluster, name, &lba, &idx, &c, &sz, &attr) {
             return 0
         }
         return sz
@@ -397,10 +423,11 @@ class Fat32 {
         var dir_idx: u64 = 0
         var file_cluster: u64 = 0
         var file_size: u64 = 0
-        if !self.find_root_entry(query, &dir_lba, &dir_idx, &file_cluster, &file_size) {
+        var attr: u64 = 0
+        if !self.find_entry_in(self.cwd_cluster, query, &dir_lba, &dir_idx, &file_cluster, &file_size, &attr) {
             return ""
         }
-        if file_size == 0 {
+        if (attr & 0x10) != 0 || file_size == 0 {
             return ""
         }
         // Cap single-page read buffer at 4095 bytes (+ NUL).
@@ -443,8 +470,8 @@ class Fat32 {
     }
 
     @nogc
-    fn find_free_root_slot(self, out_lba: *u64, out_idx: *u64): bool {
-        var cluster = self.root_cluster
+    fn find_free_slot_in(self, dir_cluster: u64, out_lba: *u64, out_idx: *u64): bool {
+        var cluster = dir_cluster
         while cluster >= 2 && cluster < 0x0FFFFFF8 {
             let lba_base = self.cluster_to_lba(cluster)
             var s: u64 = 0
@@ -472,6 +499,119 @@ class Fat32 {
     }
 
     @nogc
+    fn mkdir(self, name: string): bool {
+        if !self.mounted || !encode_83(name, self.scratch) {
+            return false
+        }
+        if self.exists(name) {
+            return false
+        }
+        var dir_lba: u64 = 0
+        var dir_idx: u64 = 0
+        if !self.find_free_slot_in(self.cwd_cluster, &dir_lba, &dir_idx) {
+            return false
+        }
+        let new_c = self.alloc_cluster()
+        if new_c == 0 {
+            return false
+        }
+
+        // Zero out all sectors of the new directory cluster.
+        var bi: u64 = 0
+        while bi < 512 {
+            wr8(self.buf, bi, 0)
+            bi += 1
+        }
+        let lba_base = self.cluster_to_lba(new_c)
+        var s: u64 = 0
+        while s < self.sectors_per_cluster {
+            if !disk.write_sector(lba_base + s, self.buf as *u8) {
+                return false
+            }
+            s += 1
+        }
+
+        // Populate "." and ".." entries in sector 0 of the new directory.
+        var i: u64 = 0
+        while i < 11 {
+            wr8(self.buf, i, 32)
+            wr8(self.buf + 32, i, 32)
+            i += 1
+        }
+        wr8(self.buf, 0, 46)      // "."
+        wr8(self.buf, 11, 0x10)   // directory
+        wr16(self.buf, 20, (new_c >> 16) & 0xFFFF)
+        wr16(self.buf, 26, new_c & 0xFFFF)
+
+        let parent_c = self.cwd_cluster
+        var dotdot_c = parent_c
+        if parent_c == self.root_cluster {
+            dotdot_c = 0
+        }
+        wr8(self.buf + 32, 0, 46) // ".."
+        wr8(self.buf + 32, 1, 46)
+        wr8(self.buf + 32, 11, 0x10)
+        wr16(self.buf + 32, 20, (dotdot_c >> 16) & 0xFFFF)
+        wr16(self.buf + 32, 26, dotdot_c & 0xFFFF)
+        if !disk.write_sector(lba_base, self.buf as *u8) {
+            return false
+        }
+
+        // Insert directory entry into parent directory.
+        if !disk.read_sector(dir_lba, self.buf as *u8) {
+            return false
+        }
+        let eaddr = self.buf + dir_idx * 32
+        bi = 0
+        while bi < 32 {
+            wr8(eaddr, bi, 0)
+            bi += 1
+        }
+        encode_83(name, self.scratch)
+        i = 0
+        while i < 11 {
+            wr8(eaddr, i, rd8(self.scratch, i))
+            i += 1
+        }
+        wr8(eaddr, 11, 0x10)
+        wr16(eaddr, 20, (new_c >> 16) & 0xFFFF)
+        wr16(eaddr, 26, new_c & 0xFFFF)
+        wr32(eaddr, 28, 0)
+        return disk.write_sector(dir_lba, self.buf as *u8)
+    }
+
+    @nogc
+    fn cd(self, name: string): bool {
+        if !self.mounted {
+            return false
+        }
+        if name == "/" {
+            self.cwd_cluster = self.root_cluster
+            return true
+        }
+        if name == "." {
+            return true
+        }
+        var dir_lba: u64 = 0
+        var dir_idx: u64 = 0
+        var target_c: u64 = 0
+        var sz: u64 = 0
+        var attr: u64 = 0
+        if !self.find_entry_in(self.cwd_cluster, name, &dir_lba, &dir_idx, &target_c, &sz, &attr) {
+            return false
+        }
+        if (attr & 0x10) == 0 {
+            return false
+        }
+        if target_c == 0 {
+            self.cwd_cluster = self.root_cluster
+        } else {
+            self.cwd_cluster = target_c
+        }
+        return true
+    }
+
+    @nogc
     fn write_file(self, name: string, content: string): bool {
         if !self.mounted {
             return false
@@ -484,9 +624,13 @@ class Fat32 {
         var dir_idx: u64 = 0
         var old_cluster: u64 = 0
         var old_size: u64 = 0
-        let existed = self.find_root_entry(name, &dir_lba, &dir_idx, &old_cluster, &old_size)
+        var old_attr: u64 = 0
+        let existed = self.find_entry_in(self.cwd_cluster, name, &dir_lba, &dir_idx, &old_cluster, &old_size, &old_attr)
+        if existed && (old_attr & 0x10) != 0 {
+            return false
+        }
         if !existed {
-            if !self.find_free_root_slot(&dir_lba, &dir_idx) {
+            if !self.find_free_slot_in(self.cwd_cluster, &dir_lba, &dir_idx) {
                 return false
             }
         } else if old_cluster >= 2 {
@@ -567,7 +711,11 @@ class Fat32 {
         var dir_idx: u64 = 0
         var file_cluster: u64 = 0
         var file_size: u64 = 0
-        if !self.find_root_entry(name, &dir_lba, &dir_idx, &file_cluster, &file_size) {
+        var attr: u64 = 0
+        if !self.find_entry_in(self.cwd_cluster, name, &dir_lba, &dir_idx, &file_cluster, &file_size, &attr) {
+            return false
+        }
+        if (attr & 0x10) != 0 {
             return false
         }
         if !disk.read_sector(dir_lba, self.buf as *u8) {
