@@ -142,6 +142,7 @@ type FuncInfo struct {
 	Ret        *Type
 	IsNoGC     bool
 	IsEntry    bool
+	IsSyscall  bool
 	IsExtern   bool
 	HasGCLocal bool // true if any param or local variable is a GC class reference
 }
@@ -168,6 +169,7 @@ type Checker struct {
 	curMod         string // non-empty while checking an imported module body
 	builtins       map[string]*Type
 	entryCount     int
+	syscallCount   int
 	genericStructs map[string]*ast.StructDecl
 	genericClasses map[string]*ast.ClassDecl
 	genericFuncs   map[string]*ast.FuncDecl
@@ -362,6 +364,7 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		}
 		_, isNoGC := ast.HasAttr(fn.Attrs, "nogc")
 		_, isEntry := ast.HasAttr(fn.Attrs, "entry")
+		_, isSyscall := ast.HasAttr(fn.Attrs, "syscall")
 		extAttr, isExtern := ast.HasAttr(fn.Attrs, "extern")
 		if isEntry {
 			if owner != nil {
@@ -370,6 +373,21 @@ func Check(file *ast.File) (*CheckedFile, error) {
 			c.entryCount++
 			if c.entryCount > 1 {
 				return fmt.Errorf("%s: multiple @entry functions declared", fn.Pos)
+			}
+		}
+		if isSyscall {
+			if owner != nil {
+				return fmt.Errorf("%s: method %q cannot be @syscall", fn.Pos, key)
+			}
+			if isEntry {
+				return fmt.Errorf("%s: function %q cannot be both @entry and @syscall", fn.Pos, key)
+			}
+			if !isNoGC {
+				return fmt.Errorf("%s: @syscall function %q must be annotated with @nogc", fn.Pos, key)
+			}
+			c.syscallCount++
+			if c.syscallCount > 1 {
+				return fmt.Errorf("%s: multiple @syscall functions declared", fn.Pos)
 			}
 		}
 		if isExtern && fn.Body != nil {
@@ -385,6 +403,9 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		}
 		if isEntry {
 			sym = "kmain"
+		}
+		if isSyscall {
+			sym = "orbis_user_syscall_handler"
 		}
 
 		params := make([]*Type, len(fn.Params))
@@ -421,6 +442,20 @@ func Check(file *ast.File) (*CheckedFile, error) {
 			}
 		}
 
+		if isSyscall {
+			if len(params) != 6 {
+				return fmt.Errorf("%s: @syscall function %q must take 6 u64 parameters (num, a1, a2, a3, a4, a5)", fn.Pos, key)
+			}
+			for i, pt := range params {
+				if pt != U64Type {
+					return fmt.Errorf("%s: @syscall function %q parameter %d must be u64, got %s", fn.Pos, key, i+1, pt.Name)
+				}
+			}
+			if ret != U64Type {
+				return fmt.Errorf("%s: @syscall function %q must return u64, got %s", fn.Pos, key, ret.Name)
+			}
+		}
+
 		info := &FuncInfo{
 			Decl:       fn,
 			Symbol:     sym,
@@ -428,6 +463,7 @@ func Check(file *ast.File) (*CheckedFile, error) {
 			Ret:        ret,
 			IsNoGC:     isNoGC,
 			IsEntry:    isEntry,
+			IsSyscall:  isSyscall,
 			IsExtern:   isExtern,
 			HasGCLocal: hasGCLocal,
 		}

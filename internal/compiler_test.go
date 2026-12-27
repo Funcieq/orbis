@@ -680,3 +680,34 @@ fn bad(x: u64): string {
 		t.Fatalf("expected @nogc error on interpolated string, got: %v", err)
 	}
 }
+
+func TestSyscallAttribute(t *testing.T) {
+	src := `
+module test
+@nogc
+@syscall
+fn on_sys(num: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64): u64 {
+	return num
+}
+`
+	ir := compileIR(t, src)
+	if !strings.Contains(ir, "export function l $orbis_user_syscall_handler(") {
+		t.Fatalf("expected exported $orbis_user_syscall_handler symbol\nIR:\n%s", ir)
+	}
+
+	badSig := `
+module test
+@nogc
+@syscall
+fn bad(num: u64): u64 {
+	return num
+}
+`
+	file, err := parser.Parse(badSig)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if _, err := sema.Check(file); err == nil || !strings.Contains(err.Error(), "6 u64 parameters") {
+		t.Fatalf("expected signature error for @syscall, got: %v", err)
+	}
+}
