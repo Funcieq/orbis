@@ -9,6 +9,10 @@ import serial
 import sys
 import time
 
+class Box<T> {
+    item: T
+}
+
 class Node {
     value: i32
     next: Node
@@ -182,7 +186,9 @@ fn kmain(): void {
 
     let g = new Greeter()
     g.msg = "Hello from " + "Orbis managed heap!"
-    g.announce()
+    let boxed = new Box<Greeter>()
+    boxed.item = g
+    boxed.item.announce()
 
     // Allocate 10,000 cyclic objects with zero manual gc.collect() calls.
     stress_auto_gc()
