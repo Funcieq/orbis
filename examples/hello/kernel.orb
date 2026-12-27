@@ -459,6 +459,7 @@ fn kmain(): void {
     sync.demo()
     sched.preempt_demo()
     sched.smp_demo()
+    sched.cr3_demo()
     verify_psf_font()
     let kt_id = kthread.spawn("orb_worker", orb_kthread_worker, 41 as *u8)
     var kt_code: i64 = 0
