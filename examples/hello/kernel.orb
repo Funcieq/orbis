@@ -7,6 +7,7 @@ import fmt
 import fs
 import gc
 import input
+import kthread
 import mem
 import pci
 import rtc
@@ -256,7 +257,15 @@ fn run_shell(): void {
                 list_pci()
             }
             "ps" => {
-                console.println("Active tasks: {sched.task_count()}, current ID: {sched.current_id()}, context switches: {sched.switches()}")
+                console.println("Active threads: {sched.task_count()}, current ID: {sched.current_id()}, context switches: {sched.switches()}")
+                var slot: u64 = 0
+                while slot < kthread.max_slots() {
+                    let st = kthread.state_at(slot)
+                    if st != "free" {
+                        console.println("  [{kthread.id_at(slot)}] {kthread.name_at(slot)} ({st})")
+                    }
+                    slot += 1
+                }
             }
             "cpus" => {
                 console.println("CPUs online: {smp.online_count()}/{smp.cpu_count()} (BSP LAPIC ID: {smp.bsp_id()})")
