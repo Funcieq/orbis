@@ -1,0 +1,17 @@
+module smp
+
+@nogc
+@extern("orbis_smp_cpu_count")
+fn cpu_count(): u64
+
+@nogc
+@extern("orbis_smp_online_count")
+fn online_count(): u64
+
+@nogc
+@extern("orbis_smp_bsp_lapic_id")
+fn bsp_id(): u64
+
+@nogc
+@extern("orbis_smp_lapic_id_at")
+fn lapic_id(idx: u64): u64
