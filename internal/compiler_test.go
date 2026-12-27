@@ -521,3 +521,30 @@ fn main(): void {
 		t.Fatalf("expected slice to call $orbis_array_slice\nIR:\n%s", ir)
 	}
 }
+
+func TestListPushGetPopLen(t *testing.T) {
+	src := `
+module test
+@entry
+fn main(): void {
+	let items = new List<i32>()
+	items.push(10)
+	items.push(20)
+	let x = items.get(1)
+	items.set(0, 99)
+	let last = items.pop()
+	let n = items.len()
+	items.clear()
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"call $orbis_list_new(l 4, l 0)",
+		"call $orbis_list_grow(",
+		"call $orbis_panic(",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in List IR\nIR:\n%s", want, ir)
+		}
+	}
+}
