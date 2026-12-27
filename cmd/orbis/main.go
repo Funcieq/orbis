@@ -284,7 +284,7 @@ func cmdBuild(opts buildOpts) string {
 
 	rtCSrcs := []string{
 		"boot.c", "io.c", "fb.c", "console.c", "keyboard.c", "interrupts.c",
-		"pmm.c", "vmm.c", "elf.c", "ramfs.c", "rtc.c", "pci.c", "ata.c",
+		"pmm.c", "vmm.c", "elf.c", "ramfs.c", "pci.c", "ata.c",
 		"sched.c", "smp.c", "sync.c", "gc.c",
 	}
 	rtObjs := make([]string, 0, len(rtCSrcs)+2)

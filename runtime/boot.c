@@ -9,7 +9,6 @@
 #include "pci.h"
 #include "pmm.h"
 #include "ramfs.h"
-#include "rtc.h"
 #include "sched.h"
 #include "smp.h"
 #include "vmm.h"

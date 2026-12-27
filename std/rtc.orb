@@ -1,25 +1,68 @@
 module rtc
 
-@nogc
-@extern("orbis_rtc_year")
-fn year(): u64
+import port
 
 @nogc
-@extern("orbis_rtc_month")
-fn month(): u64
+fn updating(): bool {
+    port.outb(0x70 as u16, 0x0A as u8)
+    return ((port.inb(0x71 as u16) as u64) & 0x80) != 0
+}
 
 @nogc
-@extern("orbis_rtc_day")
-fn day(): u64
+fn read_reg(reg: u64): u64 {
+    port.outb(0x70 as u16, reg as u8)
+    return port.inb(0x71 as u16) as u64
+}
 
 @nogc
-@extern("orbis_rtc_hour")
-fn hour(): u64
+fn bcd_to_bin(v: u64): u64 {
+    return (v & 0x0F) + ((v >> 4) * 10)
+}
 
 @nogc
-@extern("orbis_rtc_minute")
-fn minute(): u64
+fn read_field(reg: u64, is_hour: bool): u64 {
+    while updating() {}
+    var val = read_reg(reg)
+    let reg_b = read_reg(0x0B)
+    if (reg_b & 0x04) == 0 {
+        if is_hour {
+            val = bcd_to_bin(val & 0x7F) | (val & 0x80)
+        } else {
+            val = bcd_to_bin(val)
+        }
+    }
+    if is_hour && (reg_b & 0x02) == 0 && (val & 0x80) != 0 {
+        val = ((val & 0x7F) + 12) % 24
+    }
+    return val
+}
 
 @nogc
-@extern("orbis_rtc_second")
-fn second(): u64
+fn year(): u64 {
+    return 2000 + read_field(0x09, false)
+}
+
+@nogc
+fn month(): u64 {
+    return read_field(0x08, false)
+}
+
+@nogc
+fn day(): u64 {
+    return read_field(0x07, false)
+}
+
+@nogc
+fn hour(): u64 {
+    return read_field(0x04, true)
+}
+
+@nogc
+fn minute(): u64 {
+    return read_field(0x02, false)
+}
+
+@nogc
+fn second(): u64 {
+    return read_field(0x00, false)
+}
