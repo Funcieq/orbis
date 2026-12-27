@@ -413,6 +413,14 @@ fn kmain(): void {
     sys.usermode_demo()
     sched.demo()
     sync.demo()
+    var sl: Spinlock
+    sl.init()
+    sl.lock()
+    sl.unlock()
+    var mx: Mutex
+    mx.init()
+    mx.lock()
+    mx.unlock()
     console.println("SMP: {smp.online_count()}/{smp.cpu_count()} CPUs online")
     serial.writeln("SMP: {smp.online_count()}/{smp.cpu_count()} CPUs online")
     serial.writeln("RTC: " + format_date())
