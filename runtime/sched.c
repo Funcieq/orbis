@@ -7,6 +7,7 @@
 #include "sched.h"
 #include "smp.h"
 #include "sync.h"
+#include "vmm.h"
 
 #define SCHED_MAX_TASKS     32
 #define SCHED_STACK_PAGES   4ULL /* 16 KiB per task */
@@ -34,6 +35,7 @@ typedef struct Task {
     int64_t exit_code;
     uint64_t wake_tick;
     uint64_t last_cpu;
+    uint64_t cr3;
     int is_idle;
     char name[KTHREAD_NAME_MAX];
 } Task;
@@ -98,6 +100,7 @@ void orbis_sched_init(void) {
         tasks[i].exit_code = 0;
         tasks[i].wake_tick = 0;
         tasks[i].last_cpu = 0;
+        tasks[i].cr3 = 0;
         tasks[i].is_idle = 0;
         tasks[i].name[0] = '\0';
     }
@@ -140,6 +143,7 @@ void orbis_sched_init_ap(uint64_t cpu_idx) {
         tasks[slot].exit_code = 0;
         tasks[slot].wake_tick = 0;
         tasks[slot].last_cpu = cpu_idx;
+        tasks[slot].cr3 = 0;
         tasks[slot].is_idle = 1;
         copy_name(tasks[slot].name, "idle_ap");
         cpu_current[cpu_idx] = slot;
@@ -148,7 +152,7 @@ void orbis_sched_init_ap(uint64_t cpu_idx) {
     orbis_spinlock_unlock_irqrestore(&sched_lock, flags);
 }
 
-static uint64_t alloc_task_slot(const char *name, OrbisTaskFn task_fn, OrbisKthreadFn kt_fn, void *arg) {
+static uint64_t alloc_task_slot(const char *name, uint64_t cr3, OrbisTaskFn task_fn, OrbisKthreadFn kt_fn, void *arg) {
     uint64_t flags = orbis_spinlock_lock_irqsave(&sched_lock);
     uint64_t slot = 0;
     for (uint64_t i = 1; i < SCHED_MAX_TASKS; i++) {
@@ -193,6 +197,7 @@ static uint64_t alloc_task_slot(const char *name, OrbisTaskFn task_fn, OrbisKthr
     tasks[slot].kt_arg = arg;
     tasks[slot].exit_code = 0;
     tasks[slot].wake_tick = 0;
+    tasks[slot].cr3 = cr3;
     tasks[slot].is_idle = 0;
     copy_name(tasks[slot].name, name);
     uint64_t id = tasks[slot].id;
@@ -204,14 +209,38 @@ uint64_t orbis_sched_spawn(OrbisTaskFn fn) {
     if (!fn) {
         return 0;
     }
-    return alloc_task_slot("task", fn, NULL, NULL);
+    return alloc_task_slot("task", 0, fn, NULL, NULL);
 }
 
 uint64_t orbis_kthread_spawn(const char *name, OrbisKthreadFn fn, void *arg) {
     if (!fn) {
         return 0;
     }
-    return alloc_task_slot(name, NULL, fn, arg);
+    return alloc_task_slot(name, 0, NULL, fn, arg);
+}
+
+uint64_t orbis_kthread_spawn_in(const char *name, uint64_t cr3, OrbisKthreadFn fn, void *arg) {
+    if (!fn) {
+        return 0;
+    }
+    return alloc_task_slot(name, cr3, NULL, fn, arg);
+}
+
+void orbis_sched_set_task_cr3(uint64_t id, uint64_t cr3) {
+    uint64_t flags = orbis_spinlock_lock_irqsave(&sched_lock);
+    for (uint64_t i = 0; i < SCHED_MAX_TASKS; i++) {
+        if (tasks[i].id == id && tasks[i].state != TASK_FREE) {
+            tasks[i].cr3 = cr3;
+            break;
+        }
+    }
+    orbis_spinlock_unlock_irqrestore(&sched_lock, flags);
+}
+
+uint64_t orbis_sched_current_cr3(void) {
+    uint64_t cpu = orbis_smp_current_cpu();
+    uint64_t c = tasks[cpu_current[cpu]].cr3;
+    return c ? c : orbis_vmm_cr3();
 }
 
 void orbis_kthread_exit(int64_t code) {
@@ -250,6 +279,13 @@ int orbis_kthread_join(uint64_t id, int64_t *out_code) {
     }
     while (__atomic_load_n(&tasks[slot].state, __ATOMIC_ACQUIRE) != TASK_DONE) {
         orbis_sched_yield();
+    }
+    /* Ensure no AP core is still actively executing on this task's stack or CR3. */
+    uint64_t ncpu = orbis_smp_cpu_count();
+    for (uint64_t c = 0; c < ncpu; c++) {
+        while (__atomic_load_n(&cpu_current[c], __ATOMIC_ACQUIRE) == slot) {
+            __asm__ volatile ("pause");
+        }
     }
     if (out_code) {
         *out_code = tasks[slot].exit_code;
@@ -331,6 +367,12 @@ void orbis_sched_yield(void) {
         orbis_gc_top = tasks[next].gc_top;
     }
     __atomic_add_fetch(&switch_count, 1, __ATOMIC_RELAXED);
+
+    /* Switch CR3 only when moving between distinct address spaces (avoids unnecessary TLB flushes). */
+    uint64_t next_cr3 = tasks[next].cr3 ? tasks[next].cr3 : orbis_vmm_cr3();
+    if (next_cr3 != orbis_vmm_active_cr3()) {
+        orbis_vmm_switch(next_cr3);
+    }
 
     /*
      * Hold sched_lock across context_switch so no other CPU picks up `prev`
@@ -512,4 +554,62 @@ void orbis_sched_smp_demo(void) {
     orbis_serial_write("/");
     orbis_serial_write_u64(orbis_smp_online_count());
     orbis_serial_write(" CPUs)\n");
+}
+
+typedef struct Cr3TestArg {
+    uint64_t expected_cr3;
+    uint64_t expected_magic;
+} Cr3TestArg;
+
+static int64_t cr3_worker(void *arg) {
+    Cr3TestArg *cfg = (Cr3TestArg *)arg;
+    volatile uint64_t *shared_va = (volatile uint64_t *)0x0000000000900000ULL;
+    int ok1 = (orbis_vmm_active_cr3() == cfg->expected_cr3) && (*shared_va == cfg->expected_magic);
+    orbis_sched_yield();
+    int ok2 = (orbis_vmm_active_cr3() == cfg->expected_cr3) && (*shared_va == cfg->expected_magic);
+    return (ok1 && ok2) ? 1 : 0;
+}
+
+void orbis_sched_cr3_demo(void) {
+    uint64_t cr3_a = orbis_vmm_create_space();
+    uint64_t cr3_b = orbis_vmm_create_space();
+    uint64_t pa = orbis_pmm_alloc_page();
+    uint64_t pb = orbis_pmm_alloc_page();
+    if (!cr3_a || !cr3_b || !pa || !pb) {
+        orbis_serial_write("PROC CR3 FAIL: oom\n");
+        return;
+    }
+
+    const uint64_t test_va = 0x0000000000900000ULL;
+    const uint64_t magic_a = 0xAAAAAAAAAAAAAAAAULL;
+    const uint64_t magic_b = 0xBBBBBBBBBBBBBBBBULL;
+
+    *(uint64_t *)(pa + orbis_pmm_hhdm_offset()) = magic_a;
+    *(uint64_t *)(pb + orbis_pmm_hhdm_offset()) = magic_b;
+
+    orbis_vmm_map_in(cr3_a, test_va, pa, ORBIS_VMM_USER | ORBIS_VMM_WRITE);
+    orbis_vmm_map_in(cr3_b, test_va, pb, ORBIS_VMM_USER | ORBIS_VMM_WRITE);
+
+    static Cr3TestArg arg_a;
+    static Cr3TestArg arg_b;
+    arg_a.expected_cr3 = cr3_a;
+    arg_a.expected_magic = magic_a;
+    arg_b.expected_cr3 = cr3_b;
+    arg_b.expected_magic = magic_b;
+
+    uint64_t ta = orbis_kthread_spawn_in("proc_a", cr3_a, cr3_worker, &arg_a);
+    uint64_t tb = orbis_kthread_spawn_in("proc_b", cr3_b, cr3_worker, &arg_b);
+    int64_t ra = 0;
+    int64_t rb = 0;
+    orbis_kthread_join(ta, &ra);
+    orbis_kthread_join(tb, &rb);
+
+    orbis_vmm_destroy_space(cr3_a);
+    orbis_vmm_destroy_space(cr3_b);
+
+    if (ra == 1 && rb == 1) {
+        orbis_serial_write("PROC CR3 OK (isolated 0x900000 across sched switches)\n");
+    } else {
+        orbis_serial_write("PROC CR3 FAIL\n");
+    }
 }
