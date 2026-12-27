@@ -37,6 +37,34 @@ static volatile struct limine_memmap_request memmap_request = {
     .response = NULL,
 };
 
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_module_request module_request = {
+    .id = LIMINE_MODULE_REQUEST_ID,
+    .revision = 0,
+    .response = NULL,
+};
+
+uint64_t orbis_mod_count(void) {
+    if (!module_request.response) {
+        return 0;
+    }
+    return module_request.response->module_count;
+}
+
+void *orbis_mod_addr(uint64_t idx) {
+    if (!module_request.response || idx >= module_request.response->module_count) {
+        return NULL;
+    }
+    return module_request.response->modules[idx]->address;
+}
+
+uint64_t orbis_mod_size(uint64_t idx) {
+    if (!module_request.response || idx >= module_request.response->module_count) {
+        return 0;
+    }
+    return module_request.response->modules[idx]->size;
+}
+
 __attribute__((used, section(".limine_requests_start")))
 static volatile LIMINE_REQUESTS_START_MARKER;
 

@@ -1,0 +1,13 @@
+module mod
+
+@nogc
+@extern("orbis_mod_count")
+fn count(): u64
+
+@nogc
+@extern("orbis_mod_addr")
+fn addr(idx: u64): *u8
+
+@nogc
+@extern("orbis_mod_size")
+fn size(idx: u64): u64
