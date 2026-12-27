@@ -343,3 +343,43 @@ void *orbis_array_slice(const void *src, uint64_t start, uint64_t end) {
     }
     return dst;
 }
+
+/* OrbisList layout: { len, cap, data } where data points to a GC-managed array. */
+static const uint64_t orbis_list_ptr_offsets[1] = { 16 };
+static const GcTypeInfo orbis_list_typeinfo = {
+    .name = "List",
+    .size = 24,
+    .ptr_count = 1,
+    .ptr_offsets = orbis_list_ptr_offsets,
+};
+
+void *orbis_list_new(uint64_t elem_size, uint64_t elem_is_gc) {
+    uint64_t init_cap = 8;
+    void *list = orbis_gc_alloc(24, &orbis_list_typeinfo);
+    void *data = orbis_array_alloc(init_cap, elem_size, elem_is_gc);
+    uint64_t *meta = (uint64_t *)list;
+    meta[0] = 0;        /* len */
+    meta[1] = init_cap; /* cap */
+    meta[2] = (uint64_t)data;
+    return list;
+}
+
+void orbis_list_grow(void *list, uint64_t elem_size, uint64_t elem_is_gc) {
+    uint64_t *meta = (uint64_t *)list;
+    uint64_t len = meta[0];
+    uint64_t old_cap = meta[1];
+    uint64_t new_cap = (old_cap == 0) ? 8 : (old_cap * 2);
+    void *old_data = (void *)meta[2];
+    void *new_data = orbis_array_alloc(new_cap, elem_size, elem_is_gc);
+
+    if (old_data && len > 0) {
+        const uint8_t *src = (const uint8_t *)(((uint64_t *)old_data) + 2);
+        uint8_t *dst = (uint8_t *)(((uint64_t *)new_data) + 2);
+        uint64_t bytes = len * elem_size;
+        for (uint64_t i = 0; i < bytes; i++) {
+            dst[i] = src[i];
+        }
+    }
+    meta[1] = new_cap;
+    meta[2] = (uint64_t)new_data;
+}

@@ -39,5 +39,7 @@ uint64_t orbis_gc_heap_bytes(void);
 const char *orbis_str_concat(const char *a, const char *b);
 void *orbis_array_alloc(uint64_t len, uint64_t elem_size, uint64_t elem_is_gc);
 void *orbis_array_slice(const void *src, uint64_t start, uint64_t end);
+void *orbis_list_new(uint64_t elem_size, uint64_t elem_is_gc);
+void orbis_list_grow(void *list, uint64_t elem_size, uint64_t elem_is_gc);
 
 #endif /* ORBIS_GC_H */
