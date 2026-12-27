@@ -6,9 +6,10 @@ import mod
 import sys
 import vmm
 
-fn run_bytes(data: *u8, size: u64): Result<i32, string> {
-    if !elf.validate(data, size) {
-        return Err("invalid ELF64 x86_64 image")
+fn run_bytes_stack(data: *u8, size: u64, stack_pages: u64): Result<i32, string> {
+    var pages = stack_pages
+    if pages == 0 {
+        pages = 4 // Default 16 KiB user stack
     }
 
     var space: AddressSpace
@@ -17,27 +18,35 @@ fn run_bytes(data: *u8, size: u64): Result<i32, string> {
     }
 
     var entry_addr: u64 = 0
-    if !elf.load_in(space.cr3, data, size, &entry_addr) {
-        space.destroy()
-        return Err("failed to map ELF64 segments")
+    match elf.load_space(space.cr3, data, size) {
+        Ok(e) => {
+            entry_addr = e
+        }
+        Err(msg) => {
+            space.destroy()
+            return Err(msg)
+        }
     }
 
-    let stack_phys = mem.alloc_page()
-    if stack_phys == 0 {
-        space.destroy()
-        return Err("out of memory for user stack")
-    }
-
-    let stack_va: u64 = 0x0000000000800000
-    if !space.map(stack_va, stack_phys, vmm.flag_write() | vmm.flag_user()) {
-        mem.free_page(stack_phys)
-        space.destroy()
-        return Err("failed to map user stack")
+    let stack_base_va: u64 = 0x0000000000800000
+    var i: u64 = 0
+    while i < pages {
+        let p = mem.alloc_page()
+        if p == 0 {
+            space.destroy()
+            return Err("out of memory for user stack")
+        }
+        if !space.map(stack_base_va + i * 4096, p, vmm.flag_write() | vmm.flag_user()) {
+            mem.free_page(p)
+            space.destroy()
+            return Err("failed to map user stack")
+        }
+        i += 1
     }
 
     let prev_cr3 = vmm.active_cr3()
     space.activate()
-    let rc = sys.enter_usermode(entry_addr, stack_va + 4096)
+    let rc = sys.enter_usermode(entry_addr, stack_base_va + pages * 4096)
     vmm.switch_space(prev_cr3)
 
     // Destroys lower-half page tables AND frees every mapped user page (code + stack).
@@ -46,9 +55,13 @@ fn run_bytes(data: *u8, size: u64): Result<i32, string> {
     return Ok(rc)
 }
 
+fn run_bytes(data: *u8, size: u64): Result<i32, string> {
+    return run_bytes_stack(data, size, 4)
+}
+
 fn run_module(idx: u64): Result<i32, string> {
     if idx >= mod.count() {
         return Err("boot module not found")
     }
-    return run_bytes(mod.addr(idx), mod.size(idx))
+    return run_bytes_stack(mod.addr(idx), mod.size(idx), 4)
 }
