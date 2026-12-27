@@ -1,0 +1,22 @@
+module disk
+
+@nogc
+@extern("orbis_ata_present")
+fn present(): bool
+
+@nogc
+@extern("orbis_ata_sector_count")
+fn sector_count(): u64
+
+@nogc
+@extern("orbis_ata_read_sector")
+fn read_sector(lba: u32, buf: *u8): bool
+
+@nogc
+@extern("orbis_ata_write_sector")
+fn write_sector(lba: u32, buf: *u8): bool
+
+@nogc
+fn size_mib(): u64 {
+    return (sector_count() * 512) / (1024 * 1024)
+}
