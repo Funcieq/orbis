@@ -1,0 +1,213 @@
+module canvas
+
+import fb
+import mem
+
+class Canvas {
+    width: i32
+    height: i32
+    buf: u64
+    back_phys: u64
+    pages: u64
+
+    @nogc
+    fn valid(self): bool {
+        return self.buf != 0 && self.width > 0 && self.height > 0
+    }
+
+    @nogc
+    fn set_pixel(self, x: i32, y: i32, color: u32): void {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return
+        }
+        let idx = ((y as u64) * (self.width as u64) + (x as u64)) * 4
+        let p = (self.buf + idx) as *u32
+        *p = color
+    }
+
+    @nogc
+    fn clear(self, color: u32): void {
+        let total = (self.width as u64) * (self.height as u64)
+        var i: u64 = 0
+        while i < total {
+            let p = (self.buf + i * 4) as *u32
+            *p = color
+            i += 1
+        }
+    }
+
+    @nogc
+    fn fill_rect(self, x: i32, y: i32, w: i32, h: i32, color: u32): void {
+        var row = y
+        let y_end = y + h
+        let x_end = x + w
+        while row < y_end {
+            if row >= 0 && row < self.height {
+                var col = x
+                while col < x_end {
+                    if col >= 0 && col < self.width {
+                        let idx = ((row as u64) * (self.width as u64) + (col as u64)) * 4
+                        let p = (self.buf + idx) as *u32
+                        *p = color
+                    }
+                    col += 1
+                }
+            }
+            row += 1
+        }
+    }
+
+    @nogc
+    fn draw_rect(self, x: i32, y: i32, w: i32, h: i32, color: u32): void {
+        if w <= 0 || h <= 0 {
+            return
+        }
+        self.fill_rect(x, y, w, 1, color)
+        self.fill_rect(x, y + h - 1, w, 1, color)
+        self.fill_rect(x, y, 1, h, color)
+        self.fill_rect(x + w - 1, y, 1, h, color)
+    }
+
+    @nogc
+    fn draw_line(self, x0: i32, y0: i32, x1: i32, y1: i32, color: u32): void {
+        var cx = x0
+        var cy = y0
+        var dx = x1 - x0
+        if dx < 0 { dx = 0 - dx }
+        var dy = y1 - y0
+        if dy < 0 { dy = 0 - dy }
+        var sx = 1
+        if x0 > x1 { sx = -1 }
+        var sy = 1
+        if y0 > y1 { sy = -1 }
+        var err = dx - dy
+
+        while true {
+            self.set_pixel(cx, cy, color)
+            if cx == x1 && cy == y1 {
+                return
+            }
+            let e2 = err * 2
+            if e2 > (0 - dy) {
+                err -= dy
+                cx += sx
+            }
+            if e2 < dx {
+                err += dx
+                cy += sy
+            }
+        }
+    }
+
+    @nogc
+    fn fill_circle(self, cx: i32, cy: i32, r: i32, color: u32): void {
+        if r <= 0 {
+            self.set_pixel(cx, cy, color)
+            return
+        }
+        let rr = r * r
+        var dy = 0 - r
+        while dy <= r {
+            var dx = 0 - r
+            while dx <= r {
+                if dx * dx + dy * dy <= rr {
+                    self.set_pixel(cx + dx, cy + dy, color)
+                }
+                dx += 1
+            }
+            dy += 1
+        }
+    }
+
+    @nogc
+    fn draw_circle(self, cx: i32, cy: i32, r: i32, color: u32): void {
+        var x = r
+        var y = 0
+        var err = 1 - x
+        while x >= y {
+            self.set_pixel(cx + x, cy + y, color)
+            self.set_pixel(cx + y, cy + x, color)
+            self.set_pixel(cx - y, cy + x, color)
+            self.set_pixel(cx - x, cy + y, color)
+            self.set_pixel(cx - x, cy - y, color)
+            self.set_pixel(cx - y, cy - x, color)
+            self.set_pixel(cx + y, cy - x, color)
+            self.set_pixel(cx + x, cy - y, color)
+            y += 1
+            if err < 0 {
+                err += 2 * y + 1
+            } else {
+                x -= 1
+                err += 2 * (y - x + 1)
+            }
+        }
+    }
+
+    @nogc
+    fn draw_window(self, x: i32, y: i32, w: i32, h: i32, title_h: i32, bg: u32, bar: u32, border: u32): void {
+        // Subtle drop shadow
+        self.fill_rect(x + 4, y + 4, w, h, fb.rgb(8, 12, 22))
+        // Body and title bar
+        self.fill_rect(x, y, w, h, bg)
+        self.fill_rect(x, y, w, title_h, bar)
+        self.draw_rect(x, y, w, h, border)
+        // Window control dots
+        let cy = y + (title_h / 2)
+        self.fill_circle(x + 14, cy, 4, fb.rgb(248, 113, 113))
+        self.fill_circle(x + 28, cy, 4, fb.rgb(250, 204, 21))
+        self.fill_circle(x + 42, cy, 4, fb.rgb(74, 222, 128))
+    }
+
+    @nogc
+    fn draw_cursor(self, x: i32, y: i32, color: u32): void {
+        // Crisp arrow pointer with dark outline for visibility over any background.
+        let outline = fb.rgb(15, 23, 42)
+        var row = 0
+        while row < 12 {
+            let span = row + 1
+            self.fill_rect(x, y + row, span, 1, color)
+            self.set_pixel(x, y + row, outline)
+            self.set_pixel(x + row, y + row, outline)
+            row += 1
+        }
+        self.draw_line(x, y + 12, x + 4, y + 8, outline)
+        self.draw_line(x + 4, y + 8, x + 11, y + 11, outline)
+    }
+
+    @nogc
+    fn display(self): void {
+        fb.blit(self.buf as *u32, self.width as u32, self.height as u32)
+    }
+
+    @nogc
+    fn destroy(self): void {
+        if self.back_phys != 0 {
+            var i: u64 = 0
+            while i < self.pages {
+                mem.free_page(self.back_phys + i * 4096)
+                i += 1
+            }
+            self.back_phys = 0
+            self.buf = 0
+        }
+    }
+}
+
+fn create(): Canvas {
+    let c = new Canvas()
+    let w = fb.width()
+    let h = fb.height()
+    let bytes = w * h * 4
+    let pages = (bytes + 4095) / 4096
+    let phys = mem.alloc_pages(pages)
+    c.width = w as i32
+    c.height = h as i32
+    c.back_phys = phys
+    c.pages = pages
+    if phys != 0 {
+        c.buf = phys + mem.hhdm_offset()
+    } else {
+        c.buf = 0
+    }
+    return c
+}
