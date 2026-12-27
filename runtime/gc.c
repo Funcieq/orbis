@@ -33,6 +33,7 @@ static void gc_irq_restore(uint64_t rflags) {
 #endif
 
 #define GC_FLAG_MARKED        1ULL
+#define GC_FLAG_ARRAY_GC      2ULL
 #define GC_CHUNK_PAGES        64ULL                  /* 256 KiB per PMM chunk */
 #define GC_PAGE_SIZE          4096ULL
 #define GC_DEFAULT_CHUNK_SIZE (GC_CHUNK_PAGES * GC_PAGE_SIZE)
@@ -150,6 +151,19 @@ static void mark_object(void *payload) {
         return;
     }
     hdr->flags |= GC_FLAG_MARKED;
+
+    /* Trace elements of GC-managed reference arrays: { len, elem_size, elems[] }. */
+    if (hdr->flags & GC_FLAG_ARRAY_GC) {
+        uint64_t *meta = (uint64_t *)payload;
+        uint64_t len = meta[0];
+        void **elems = (void **)(meta + 2);
+        for (uint64_t i = 0; i < len; i++) {
+            if (elems[i]) {
+                mark_object(elems[i]);
+            }
+        }
+        return;
+    }
 
     const GcTypeInfo *ti = hdr->type;
     if (!ti || !ti->ptr_offsets) {
@@ -291,4 +305,18 @@ const char *orbis_str_concat(const char *a, const char *b) {
     }
     out[la + lb] = '\0';
     return out;
+}
+
+void *orbis_array_alloc(uint64_t len, uint64_t elem_size, uint64_t elem_is_gc) {
+    uint64_t data_bytes = len * elem_size;
+    uint64_t total_payload = 16ULL + data_bytes;
+    void *payload = orbis_gc_alloc(total_payload, NULL);
+    uint64_t *meta = (uint64_t *)payload;
+    meta[0] = len;
+    meta[1] = elem_size;
+    if (elem_is_gc) {
+        GcHeader *hdr = ((GcHeader *)payload) - 1;
+        hdr->flags |= GC_FLAG_ARRAY_GC;
+    }
+    return payload;
 }
