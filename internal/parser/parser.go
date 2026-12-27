@@ -360,10 +360,18 @@ func (p *Parser) parseStmt() (ast.Stmt, error) {
 		}
 		var elseBlk *ast.Block
 		if p.cur().Kind == lexer.Else {
-			p.advance()
-			elseBlk, err = p.parseBlock()
-			if err != nil {
-				return nil, err
+			elseTok := p.advance()
+			if p.cur().Kind == lexer.If {
+				nested, err := p.parseStmt()
+				if err != nil {
+					return nil, err
+				}
+				elseBlk = &ast.Block{Stmts: []ast.Stmt{nested}, Pos: elseTok.Pos}
+			} else {
+				elseBlk, err = p.parseBlock()
+				if err != nil {
+					return nil, err
+				}
 			}
 		}
 		return &ast.IfStmt{Cond: cond, Then: thenBlk, Else: elseBlk, Pos: tok.Pos}, nil
