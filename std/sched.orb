@@ -29,6 +29,18 @@ fn preempt_demo(): void
 fn smp_demo(): void
 
 @nogc
+@extern("orbis_sched_cr3_demo")
+fn cr3_demo(): void
+
+@nogc
+@extern("orbis_sched_current_cr3")
+fn current_cr3(): u64
+
+@nogc
+@extern("orbis_sched_set_task_cr3")
+fn set_task_cr3(id: u64, cr3: u64): void
+
+@nogc
 @extern("orbis_sched_set_preempt")
 fn set_preempt(enabled: bool): void
 
