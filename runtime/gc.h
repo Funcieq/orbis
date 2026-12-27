@@ -41,5 +41,10 @@ void *orbis_array_alloc(uint64_t len, uint64_t elem_size, uint64_t elem_is_gc);
 void *orbis_array_slice(const void *src, uint64_t start, uint64_t end);
 void *orbis_list_new(uint64_t elem_size, uint64_t elem_is_gc);
 void orbis_list_grow(void *list, uint64_t elem_size, uint64_t elem_is_gc);
+uint64_t orbis_str_len(const char *s);
+uint8_t orbis_str_char_at(const char *s, uint64_t idx);
+const char *orbis_str_substr(const char *s, uint64_t start, uint64_t len);
+int orbis_str_starts_with(const char *s, const char *prefix);
+const char *orbis_str_from_u64(uint64_t val);
 
 #endif /* ORBIS_GC_H */

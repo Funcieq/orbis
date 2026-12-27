@@ -383,3 +383,66 @@ void orbis_list_grow(void *list, uint64_t elem_size, uint64_t elem_is_gc) {
     meta[1] = new_cap;
     meta[2] = (uint64_t)new_data;
 }
+
+uint64_t orbis_str_len(const char *s) {
+    return (uint64_t)gc_strlen(s);
+}
+
+uint8_t orbis_str_char_at(const char *s, uint64_t idx) {
+    uint64_t len = (uint64_t)gc_strlen(s);
+    if (idx >= len) {
+        gc_abort("string index out of bounds");
+    }
+    return (uint8_t)s[idx];
+}
+
+const char *orbis_str_substr(const char *s, uint64_t start, uint64_t len) {
+    uint64_t total = (uint64_t)gc_strlen(s);
+    if (start > total) {
+        start = total;
+    }
+    if (start + len > total) {
+        len = total - start;
+    }
+    char *out = (char *)orbis_gc_alloc(len + 1, NULL);
+    for (uint64_t i = 0; i < len; i++) {
+        out[i] = s[start + i];
+    }
+    out[len] = '\0';
+    return out;
+}
+
+int orbis_str_starts_with(const char *s, const char *prefix) {
+    if (!s || !prefix) {
+        return 0;
+    }
+    while (*prefix) {
+        if (*s != *prefix) {
+            return 0;
+        }
+        s++;
+        prefix++;
+    }
+    return 1;
+}
+
+const char *orbis_str_from_u64(uint64_t val) {
+    char tmp[21];
+    uint64_t n = 0;
+    if (val == 0) {
+        char *out = (char *)orbis_gc_alloc(2, NULL);
+        out[0] = '0';
+        out[1] = '\0';
+        return out;
+    }
+    while (val > 0 && n < 20) {
+        tmp[n++] = (char)('0' + (val % 10));
+        val /= 10;
+    }
+    char *out = (char *)orbis_gc_alloc(n + 1, NULL);
+    for (uint64_t i = 0; i < n; i++) {
+        out[i] = tmp[n - 1 - i];
+    }
+    out[n] = '\0';
+    return out;
+}
