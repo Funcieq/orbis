@@ -1,0 +1,119 @@
+package orbis_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Funcieq/orbis/internal/codegen/qbe"
+	"github.com/Funcieq/orbis/internal/parser"
+	"github.com/Funcieq/orbis/internal/sema"
+)
+
+func compileIR(t *testing.T, src string) string {
+	t.Helper()
+	file, err := parser.Parse(src)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	checked, err := sema.Check(file)
+	if err != nil {
+		t.Fatalf("sema failed: %v", err)
+	}
+	ir, err := qbe.Emit(checked)
+	if err != nil {
+		t.Fatalf("codegen failed: %v", err)
+	}
+	return ir
+}
+
+func TestNoGCRejectsAllocation(t *testing.T) {
+	src := `
+module test
+class Box { value: i32 }
+
+@nogc
+fn bad(): void {
+	let b = new Box()
+}
+`
+	file, err := parser.Parse(src)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	_, err = sema.Check(file)
+	if err == nil {
+		t.Fatal("expected @nogc error when allocating class, got nil")
+	}
+	if !strings.Contains(err.Error(), "@nogc") {
+		t.Fatalf("expected error to mention @nogc, got: %v", err)
+	}
+}
+
+func TestNoGCRejectsCallingManagedFn(t *testing.T) {
+	src := `
+module test
+fn managed(): void {}
+
+@nogc
+fn low_level(): void {
+	managed()
+}
+`
+	file, err := parser.Parse(src)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	_, err = sema.Check(file)
+	if err == nil {
+		t.Fatal("expected @nogc error when calling non-@nogc function, got nil")
+	}
+	if !strings.Contains(err.Error(), "@nogc") {
+		t.Fatalf("expected error to mention @nogc, got: %v", err)
+	}
+}
+
+func TestShadowStackAndTypeInfoEmitted(t *testing.T) {
+	src := `
+module test
+class Node {
+	value: i32
+	next: Node
+}
+
+@entry
+fn main(): void {
+	let a = new Node()
+	a.value = 42
+	a.next = null
+}
+`
+	ir := compileIR(t, src)
+	checks := []string{
+		"export function $kmain()",
+		"%__gc_frame =l alloc8",
+		"loadl $orbis_gc_top",
+		"storel %__gc_frame, $orbis_gc_top",
+		"call $orbis_gc_alloc(l 16, l $__typeinfo_Node)",
+		"data $__gcoff_Node = { l 8 }",
+		"data $__typeinfo_Node = { l $Node_name, l 16, l 1, l $__gcoff_Node }",
+	}
+	for _, want := range checks {
+		if !strings.Contains(ir, want) {
+			t.Errorf("generated QBE IR missing %q\nIR:\n%s", want, ir)
+		}
+	}
+}
+
+func TestNoGCFunctionHasNoShadowStack(t *testing.T) {
+	src := `
+module test
+@nogc
+fn add(a: i32, b: i32): i32 {
+	return a + b
+}
+`
+	ir := compileIR(t, src)
+	if strings.Contains(ir, "__gc_frame") {
+		t.Fatalf("expected no shadow stack frame in @nogc function\nIR:\n%s", ir)
+	}
+}
