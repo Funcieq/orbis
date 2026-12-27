@@ -260,3 +260,59 @@ fn classify(x: i32): i32 {
 		t.Fatalf("expected negated return in else-if IR\nIR:\n%s", ir)
 	}
 }
+
+func TestForRangeAndCompoundAssign(t *testing.T) {
+	src := `
+module test
+@nogc
+fn sum(n: i32): i32 {
+	var total: i32 = 0
+	for i in 0..n {
+		total += i
+	}
+	total -= 1
+	return total
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"@for_cond.",
+		"@for_body.",
+		"@for_end.",
+		"add ",
+		"sub ",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in IR\nIR:\n%s", want, ir)
+		}
+	}
+}
+
+func TestStringConcatAndNoGCRejection(t *testing.T) {
+	okSrc := `
+module test
+fn greet(name: string): string {
+	return "Hello, " + name
+}
+`
+	ir := compileIR(t, okSrc)
+	if !strings.Contains(ir, "call $orbis_str_concat(") {
+		t.Fatalf("expected string concat to call $orbis_str_concat\nIR:\n%s", ir)
+	}
+
+	badSrc := `
+module test
+@nogc
+fn bad(name: string): string {
+	return "Hello, " + name
+}
+`
+	file, err := parser.Parse(badSrc)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	_, err = sema.Check(file)
+	if err == nil || !strings.Contains(err.Error(), "@nogc") {
+		t.Fatalf("expected @nogc error on string concat, got: %v", err)
+	}
+}
