@@ -6,7 +6,6 @@
 #include "interrupts.h"
 #include "io.h"
 #include "limine.h"
-#include "pci.h"
 #include "pmm.h"
 #include "ramfs.h"
 #include "sched.h"
@@ -103,7 +102,6 @@ void _start(void) {
     orbis_sched_init();
     orbis_smp_init(mp_request.response);
     orbis_fs_init();
-    orbis_pci_init();
     orbis_ata_init();
     __asm__ volatile ("sti");
     kmain();
