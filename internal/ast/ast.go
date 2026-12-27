@@ -305,6 +305,16 @@ type NewExpr struct {
 func (*NewExpr) exprNode()          {}
 func (e *NewExpr) GetPos() lexer.Pos { return e.Pos }
 
+// ResultExpr constructs a Result<T, E> value: `Ok(val)` or `Err(err)`.
+type ResultExpr struct {
+	IsOk  bool
+	Value Expr
+	Pos   lexer.Pos
+}
+
+func (*ResultExpr) exprNode()          {}
+func (e *ResultExpr) GetPos() lexer.Pos { return e.Pos }
+
 // FieldExpr accesses a field on a struct or class instance: `obj.field`.
 type FieldExpr struct {
 	Object Expr

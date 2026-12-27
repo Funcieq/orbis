@@ -19,6 +19,7 @@ const (
 	KindStruct
 	KindClass
 	KindEnum
+	KindResult
 )
 
 // Type is a resolved semantic type.
@@ -33,6 +34,8 @@ type Type struct {
 	Fields     []FieldInfo
 	Methods    map[string]*FuncInfo
 	EnumValues map[string]uint64
+	OkType     *Type
+	ErrType    *Type
 	Packed     bool
 }
 
@@ -45,7 +48,7 @@ type FieldInfo struct {
 
 // IsGC reports whether values of this type are GC-managed heap references.
 func (t *Type) IsGC() bool {
-	return t != nil && t.Kind == KindClass
+	return t != nil && (t.Kind == KindClass || t.Kind == KindResult)
 }
 
 // IsInteger reports whether values of this type are integer primitives.
@@ -55,7 +58,7 @@ func (t *Type) IsInteger() bool {
 
 // IsPointerLike reports whether values of this type are pointers, strings, or classes.
 func (t *Type) IsPointerLike() bool {
-	return t != nil && (t.Kind == KindPtr || t.Kind == KindString || t.Kind == KindClass)
+	return t != nil && (t.Kind == KindPtr || t.Kind == KindString || t.Kind == KindClass || t.Kind == KindResult)
 }
 
 func (t *Type) FieldByName(name string) (FieldInfo, bool) {
@@ -82,7 +85,7 @@ func (t *Type) Equal(other *Type) bool {
 		return t.Elem.Equal(other.Elem)
 	case KindInt:
 		return t.Size == other.Size && t.Signed == other.Signed
-	case KindStruct, KindClass, KindEnum:
+	case KindStruct, KindClass, KindEnum, KindResult:
 		return t.Name == other.Name
 	default:
 		return true
@@ -602,6 +605,43 @@ func (c *Checker) instantiateType(name string, argRefs []*ast.TypeRef, pos lexer
 		return existing, nil
 	}
 
+	if name == "Result" {
+		if len(args) != 2 {
+			return nil, fmt.Errorf("%s: Result expects 2 type args, got %d", pos, len(args))
+		}
+		okT, errT := args[0], args[1]
+		okOff := alignUp(8, max(okT.Align, 1))
+		okSize := okT.Size
+		if okT.Kind == KindClass || okT.Kind == KindResult {
+			okOff = 8
+			okSize = 8
+		}
+		errAlign := max(errT.Align, 1)
+		errSize := errT.Size
+		if errT.Kind == KindClass || errT.Kind == KindResult {
+			errAlign = 8
+			errSize = 8
+		}
+		errOff := alignUp(okOff+okSize, errAlign)
+		totalSize := alignUp(errOff+errSize, 8)
+		t := &Type{
+			Kind:    KindResult,
+			Name:    mangled,
+			Size:    totalSize,
+			Align:   8,
+			OkType:  okT,
+			ErrType: errT,
+			Fields: []FieldInfo{
+				{Name: "tag", Type: U8Type, Offset: 0},
+				{Name: "ok", Type: okT, Offset: okOff},
+				{Name: "err", Type: errT, Offset: errOff},
+			},
+		}
+		c.out.Types[mangled] = t
+		c.out.Classes = append(c.out.Classes, t)
+		return t, nil
+	}
+
 	if gd, ok := c.genericClasses[name]; ok {
 		if len(gd.TypeParams) != len(args) {
 			return nil, fmt.Errorf("%s: class %q expects %d type args, got %d", pos, name, len(gd.TypeParams), len(args))
@@ -809,6 +849,21 @@ func (c *Checker) checkStmt(st ast.Stmt) error {
 			}
 			return nil
 		}
+		if re, ok := s.Value.(*ast.ResultExpr); ok && c.curFunc.Ret.Kind == KindResult {
+			vt, err := c.checkExpr(re.Value)
+			if err != nil {
+				return err
+			}
+			want := c.curFunc.Ret.ErrType
+			if re.IsOk {
+				want = c.curFunc.Ret.OkType
+			}
+			if !c.isAssignable(want, vt, re.Value) {
+				return fmt.Errorf("%s: cannot construct Result with %s, expected %s", re.Pos, vt, want)
+			}
+			c.out.ExprTypes[re] = c.curFunc.Ret
+			return nil
+		}
 		vt, err := c.checkExpr(s.Value)
 		if err != nil {
 			return err
@@ -943,6 +998,9 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 		}
 		return nil, fmt.Errorf("%s: undefined variable %q", e.Pos, e.Name)
 
+	case *ast.ResultExpr:
+		return nil, fmt.Errorf("%s: Ok/Err requires a Result<T, E> return context", e.Pos)
+
 	case *ast.NewExpr:
 		if c.curFunc.IsNoGC {
 			return nil, fmt.Errorf("%s: cannot allocate class %q inside @nogc function %q", e.Pos, e.TypeName, c.curFunc.Decl.Name)
@@ -1042,6 +1100,29 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 			return fn.Ret, nil
 
 		case *ast.FieldExpr:
+			// Check built-in methods on Result<T, E>.
+			if objType, err := c.checkExpr(callee.Object); err == nil && objType.Kind == KindResult {
+				switch callee.Field {
+				case "is_ok", "is_err":
+					if len(e.Args) != 0 {
+						return nil, fmt.Errorf("%s: %s.%s expects 0 args", e.Pos, objType.Name, callee.Field)
+					}
+					return BoolType, nil
+				case "unwrap":
+					if len(e.Args) != 0 {
+						return nil, fmt.Errorf("%s: %s.unwrap expects 0 args", e.Pos, objType.Name)
+					}
+					return objType.OkType, nil
+				case "unwrap_err":
+					if len(e.Args) != 0 {
+						return nil, fmt.Errorf("%s: %s.unwrap_err expects 0 args", e.Pos, objType.Name)
+					}
+					return objType.ErrType, nil
+				default:
+					return nil, fmt.Errorf("%s: Result type has no method %q", callee.Pos, callee.Field)
+				}
+			}
+
 			// Check for module-qualified call: `mod.func(args...)`
 			if modIdent, ok := callee.Object.(*ast.Ident); ok {
 				if _, isLocal := c.lookupVar(modIdent.Name); !isLocal {

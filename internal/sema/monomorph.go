@@ -156,6 +156,8 @@ func cloneExpr(expr ast.Expr, subst map[string]*ast.TypeRef) ast.Expr {
 			args[i] = substTypeRef(a, subst)
 		}
 		return &ast.NewExpr{TypeName: e.TypeName, TypeArgs: args, Pos: e.Pos}
+	case *ast.ResultExpr:
+		return &ast.ResultExpr{IsOk: e.IsOk, Value: cloneExpr(e.Value, subst), Pos: e.Pos}
 	case *ast.FieldExpr:
 		return &ast.FieldExpr{Object: cloneExpr(e.Object, subst), Field: e.Field, Pos: e.Pos}
 	case *ast.CallExpr:

@@ -603,6 +603,30 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		e.out.WriteString(fmt.Sprintf("\t%s =l call $orbis_gc_alloc(l %d, l $__typeinfo_%s)\n", t, cls.Size, cls.Name))
 		return t, nil
 
+	case *ast.ResultExpr:
+		resType := e.cf.ExprTypes[ex]
+		if e.curFunc.IsNoGC {
+			return "", fmt.Errorf("cannot construct Result inside @nogc function")
+		}
+		val, err := e.emitExpr(ex.Value)
+		if err != nil {
+			return "", err
+		}
+		ptr := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l call $orbis_gc_alloc(l %d, l $__typeinfo_%s)\n", ptr, resType.Size, resType.Name))
+		tag := 0
+		fieldName := "err"
+		if ex.IsOk {
+			tag = 1
+			fieldName = "ok"
+		}
+		e.out.WriteString(fmt.Sprintf("\tstoreb %d, %s\n", tag, ptr))
+		field, _ := resType.FieldByName(fieldName)
+		addr := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, %d\n", addr, ptr, field.Offset))
+		e.out.WriteString(fmt.Sprintf("\t%s %s, %s\n", qbeStoreOp(field.Type), val, addr))
+		return ptr, nil
+
 	case *ast.FieldExpr:
 		if val, ok := e.cf.EnumConsts[ex]; ok {
 			return fmt.Sprintf("%d", val), nil
@@ -616,6 +640,51 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		return t, nil
 
 	case *ast.CallExpr:
+		if fe, ok := ex.Callee.(*ast.FieldExpr); ok {
+			if objType, tok := e.cf.ExprTypes[fe.Object]; tok && objType.Kind == sema.KindResult {
+				ptr, err := e.emitExpr(fe.Object)
+				if err != nil {
+					return "", err
+				}
+				tag := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =w loadub %s\n", tag, ptr))
+				switch fe.Field {
+				case "is_ok":
+					t := e.tmp()
+					e.out.WriteString(fmt.Sprintf("\t%s =w ceqw %s, 1\n", t, tag))
+					return t, nil
+				case "is_err":
+					t := e.tmp()
+					e.out.WriteString(fmt.Sprintf("\t%s =w ceqw %s, 0\n", t, tag))
+					return t, nil
+				case "unwrap", "unwrap_err":
+					okLbl := e.lbl("res_ok")
+					panicLbl := e.lbl("res_panic")
+					wantTag := 1
+					fieldName := "ok"
+					panicMsg := "unwrap() called on Err"
+					if fe.Field == "unwrap_err" {
+						wantTag = 0
+						fieldName = "err"
+						panicMsg = "unwrap_err() called on Ok"
+					}
+					cond := e.tmp()
+					e.out.WriteString(fmt.Sprintf("\t%s =w ceqw %s, %d\n", cond, tag, wantTag))
+					e.out.WriteString(fmt.Sprintf("\tjnz %s, %s, %s\n", cond, okLbl, panicLbl))
+					e.out.WriteString(panicLbl + "\n")
+					msgSym := e.internString(panicMsg)
+					e.out.WriteString(fmt.Sprintf("\tcall $orbis_panic(l %s)\n", msgSym))
+					e.out.WriteString(fmt.Sprintf("\tjmp %s\n", okLbl))
+					e.out.WriteString(okLbl + "\n")
+					field, _ := objType.FieldByName(fieldName)
+					addr := e.tmp()
+					e.out.WriteString(fmt.Sprintf("\t%s =l add %s, %d\n", addr, ptr, field.Offset))
+					out := e.tmp()
+					e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", out, qbeType(field.Type), qbeLoadOp(field.Type), addr))
+					return out, nil
+				}
+			}
+		}
 		if fn, ok := e.cf.ModuleCalls[ex]; ok {
 			argParts := make([]string, len(ex.Args))
 			for i, a := range ex.Args {

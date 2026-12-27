@@ -815,6 +815,19 @@ func (p *Parser) parsePrimary() (ast.Expr, error) {
 		p.advance()
 		return &ast.NullLit{Pos: t.Pos}, nil
 	case lexer.Ident:
+		if (t.Text == "Ok" || t.Text == "Err") && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].Kind == lexer.LParen {
+			isOk := t.Text == "Ok"
+			p.advance()
+			p.advance() // '('
+			val, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(lexer.RParen); err != nil {
+				return nil, err
+			}
+			return &ast.ResultExpr{IsOk: isOk, Value: val, Pos: t.Pos}, nil
+		}
 		p.advance()
 		return &ast.Ident{Name: t.Text, Pos: t.Pos}, nil
 	case lexer.New:
