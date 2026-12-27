@@ -271,6 +271,14 @@ fn show_help(): void {
     console.set_color(dim, bg)
     console.println("read a file from FAT32 ATA disk")
     console.set_color(accent, bg)
+    console.print("  fatwrite ")
+    console.set_color(dim, bg)
+    console.println("write a file to FAT32 ATA disk")
+    console.set_color(accent, bg)
+    console.print("  fatrm    ")
+    console.set_color(dim, bg)
+    console.println("delete a file from FAT32 ATA disk")
+    console.set_color(accent, bg)
     console.print("  clear    ")
     console.set_color(dim, bg)
     console.println("redraw desktop banner")
@@ -344,6 +352,16 @@ fn kmain(): void {
             let content = f32.read_file(first)
             serial.writeln("FAT32 FILE {first}: {content}")
         }
+        if f32.write_file("ORBIS.TXT", "Persistent write from Orbis!") {
+            let check = f32.read_file("orbis.txt")
+            if check == "Persistent write from Orbis!" {
+                serial.writeln("FAT32 WRITE OK (ORBIS.TXT)")
+            } else {
+                serial.writeln("FAT32 WRITE MISMATCH")
+            }
+        } else {
+            serial.writeln("FAT32 WRITE FAIL")
+        }
     }
     serial.writeln("NOVAOS BOOT OK")
 
@@ -407,6 +425,37 @@ fn kmain(): void {
                         console.println("FAT32: not mounted")
                     } else {
                         console.println(f32.read_file(name))
+                    }
+                } else if str.starts_with(cmd, "fatwrite ") {
+                    if !f32.mounted {
+                        console.println("FAT32: not mounted")
+                    } else {
+                        let rest = str.substr(cmd, 9, str.len(cmd) - 9)
+                        let total = str.len(rest)
+                        var sp: u64 = 0
+                        while sp < total && str.char_at(rest, sp) != 32 {
+                            sp += 1
+                        }
+                        if sp == 0 || sp >= total {
+                            console.println("Usage: fatwrite <8.3name> <text>")
+                        } else {
+                            let fname = str.substr(rest, 0, sp)
+                            let fdata = str.substr(rest, sp + 1, total - sp - 1)
+                            if f32.write_file(fname, fdata) {
+                                console.println("Saved FAT32 {fname} ({str.len(fdata)} B)")
+                            } else {
+                                console.println("FAT32 write failed: {fname}")
+                            }
+                        }
+                    }
+                } else if str.starts_with(cmd, "fatrm ") {
+                    let name = str.substr(cmd, 6, str.len(cmd) - 6)
+                    if !f32.mounted {
+                        console.println("FAT32: not mounted")
+                    } else if f32.delete_file(name) {
+                        console.println("Deleted FAT32 {name}")
+                    } else {
+                        console.println("FAT32 file not found: {name}")
                     }
                 } else if str.starts_with(cmd, "rm ") {
                     let name = str.substr(cmd, 3, str.len(cmd) - 3)
