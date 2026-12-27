@@ -203,7 +203,8 @@ fn list_pci(): void {
     var i: u64 = 0
     while i < n {
         console.println("  " + fmt.u64(pci.bus(i)) + ":" + fmt.u64(pci.slot(i)) + "." +
-            fmt.u64(pci.func(i)) + "  " + pci.class_name(i))
+            fmt.u64(pci.func(i)) + "  " + fmt.hex16(pci.vendor(i)) + ":" +
+            fmt.hex16(pci.device(i)) + "  " + pci.class_name(i))
         i += 1
     }
 }
