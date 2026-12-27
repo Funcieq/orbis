@@ -1,8 +1,10 @@
 module fat32
 
+import blk
 import disk
 import mem
 import str
+import vfs
 
 @nogc
 fn rd8(base: u64, off: u64): u64 {
@@ -140,6 +142,7 @@ fn name_eq_ci(entry_name_addr: u64, entry_len: u64, query: string): bool {
 
 class Fat32 {
     mounted: bool
+    dev: BlockDevice
     part_lba: u64
     bytes_per_sector: u64
     sectors_per_cluster: u64
@@ -168,9 +171,10 @@ class Fat32 {
     }
 
     @nogc
-    fn mount(self): bool {
+    fn mount_dev(self, dev: BlockDevice): bool {
         self.mounted = false
-        if !disk.present() {
+        self.dev = dev
+        if dev == null || !dev.valid() {
             return false
         }
         let p1 = mem.alloc_page()
@@ -182,7 +186,7 @@ class Fat32 {
         self.buf = p1 + hhdm
         self.scratch = p2 + hhdm
 
-        if !disk.read_sector(0, self.buf as *u8) {
+        if !self.dev.read_sector(0, self.buf as *u8) {
             return false
         }
 
@@ -207,7 +211,7 @@ class Fat32 {
             if !found {
                 return false
             }
-            if !disk.read_sector(vbr_lba, self.buf as *u8) {
+            if !self.dev.read_sector(vbr_lba, self.buf as *u8) {
                 return false
             }
             if !self.is_valid_vbr(self.buf) {
@@ -239,7 +243,7 @@ class Fat32 {
         let fat_offset = cluster * 4
         let fat_sec = self.fat_lba + (fat_offset / 512)
         let ent_off = fat_offset % 512
-        if !disk.read_sector(fat_sec, self.scratch as *u8) {
+        if !self.dev.read_sector(fat_sec, self.scratch as *u8) {
             return 0x0FFFFFFF
         }
         return rd32(self.scratch, ent_off) & 0x0FFFFFFF
@@ -253,13 +257,13 @@ class Fat32 {
         var fi: u64 = 0
         while fi < self.num_fats {
             let fat_sec = self.fat_lba + fi * self.fat_size + rel_sec
-            if !disk.read_sector(fat_sec, self.scratch as *u8) {
+            if !self.dev.read_sector(fat_sec, self.scratch as *u8) {
                 return false
             }
             let old = rd32(self.scratch, ent_off)
             let updated = (old & 0xF0000000) | (value & 0x0FFFFFFF)
             wr32(self.scratch, ent_off, updated)
-            if !disk.write_sector(fat_sec, self.scratch as *u8) {
+            if !self.dev.write_sector(fat_sec, self.scratch as *u8) {
                 return false
             }
             fi += 1
@@ -304,7 +308,7 @@ class Fat32 {
             let lba_base = self.cluster_to_lba(cluster)
             var s: u64 = 0
             while s < self.sectors_per_cluster {
-                if !disk.read_sector(lba_base + s, self.buf as *u8) {
+                if !self.dev.read_sector(lba_base + s, self.buf as *u8) {
                     return out
                 }
                 var ei: u64 = 0
@@ -349,7 +353,7 @@ class Fat32 {
             var s: u64 = 0
             while s < self.sectors_per_cluster {
                 let lba = lba_base + s
-                if !disk.read_sector(lba, self.buf as *u8) {
+                if !self.dev.read_sector(lba, self.buf as *u8) {
                     return false
                 }
                 var ei: u64 = 0
@@ -447,7 +451,7 @@ class Fat32 {
             let lba_base = self.cluster_to_lba(c)
             var s: u64 = 0
             while copied < max_bytes && s < self.sectors_per_cluster {
-                if !disk.read_sector(lba_base + s, self.buf as *u8) {
+                if !self.dev.read_sector(lba_base + s, self.buf as *u8) {
                     mem.free_page(out_page)
                     return ""
                 }
@@ -477,7 +481,7 @@ class Fat32 {
             var s: u64 = 0
             while s < self.sectors_per_cluster {
                 let lba = lba_base + s
-                if !disk.read_sector(lba, self.buf as *u8) {
+                if !self.dev.read_sector(lba, self.buf as *u8) {
                     return false
                 }
                 var ei: u64 = 0
@@ -525,7 +529,7 @@ class Fat32 {
         let lba_base = self.cluster_to_lba(new_c)
         var s: u64 = 0
         while s < self.sectors_per_cluster {
-            if !disk.write_sector(lba_base + s, self.buf as *u8) {
+            if !self.dev.write_sector(lba_base + s, self.buf as *u8) {
                 return false
             }
             s += 1
@@ -553,12 +557,12 @@ class Fat32 {
         wr8(self.buf + 32, 11, 0x10)
         wr16(self.buf + 32, 20, (dotdot_c >> 16) & 0xFFFF)
         wr16(self.buf + 32, 26, dotdot_c & 0xFFFF)
-        if !disk.write_sector(lba_base, self.buf as *u8) {
+        if !self.dev.write_sector(lba_base, self.buf as *u8) {
             return false
         }
 
         // Insert directory entry into parent directory.
-        if !disk.read_sector(dir_lba, self.buf as *u8) {
+        if !self.dev.read_sector(dir_lba, self.buf as *u8) {
             return false
         }
         let eaddr = self.buf + dir_idx * 32
@@ -577,7 +581,7 @@ class Fat32 {
         wr16(eaddr, 20, (new_c >> 16) & 0xFFFF)
         wr16(eaddr, 26, new_c & 0xFFFF)
         wr32(eaddr, 28, 0)
-        return disk.write_sector(dir_lba, self.buf as *u8)
+        return self.dev.write_sector(dir_lba, self.buf as *u8)
     }
 
     @nogc
@@ -673,7 +677,7 @@ class Fat32 {
                         }
                         bi += 1
                     }
-                    if !disk.write_sector(lba_base + s, self.buf as *u8) {
+                    if !self.dev.write_sector(lba_base + s, self.buf as *u8) {
                         return false
                     }
                     s += 1
@@ -682,7 +686,7 @@ class Fat32 {
         }
 
         // Write updated 32-byte directory entry.
-        if !disk.read_sector(dir_lba, self.buf as *u8) {
+        if !self.dev.read_sector(dir_lba, self.buf as *u8) {
             return false
         }
         let eaddr = self.buf + dir_idx * 32
@@ -702,7 +706,7 @@ class Fat32 {
         wr16(eaddr, 20, (first_cluster >> 16) & 0xFFFF)
         wr16(eaddr, 26, first_cluster & 0xFFFF)
         wr32(eaddr, 28, data_len)
-        return disk.write_sector(dir_lba, self.buf as *u8)
+        return self.dev.write_sector(dir_lba, self.buf as *u8)
     }
 
     @nogc
@@ -718,11 +722,11 @@ class Fat32 {
         if (attr & 0x10) != 0 {
             return false
         }
-        if !disk.read_sector(dir_lba, self.buf as *u8) {
+        if !self.dev.read_sector(dir_lba, self.buf as *u8) {
             return false
         }
         wr8(self.buf + dir_idx * 32, 0, 0xE5)
-        if !disk.write_sector(dir_lba, self.buf as *u8) {
+        if !self.dev.write_sector(dir_lba, self.buf as *u8) {
             return false
         }
         if file_cluster >= 2 {
@@ -732,8 +736,41 @@ class Fat32 {
     }
 }
 
-fn mount(): Fat32 {
+fn fat_exists_cb(ctx: *u8, path: string): bool {
+    let f = ctx as Fat32
+    return f.exists(path)
+}
+
+fn fat_read_cb(ctx: *u8, path: string): string {
+    let f = ctx as Fat32
+    return f.read_file(path)
+}
+
+fn fat_write_cb(ctx: *u8, path: string, content: string): bool {
+    let f = ctx as Fat32
+    return f.write_file(path, content)
+}
+
+fn fat_remove_cb(ctx: *u8, path: string): bool {
+    let f = ctx as Fat32
+    return f.delete_file(path)
+}
+
+fn fat_list_cb(ctx: *u8): List<string> {
+    let f = ctx as Fat32
+    return f.list_cwd()
+}
+
+fn as_vfs(f: Fat32): FileSystem {
+    return vfs.new_fs("fat32", f as *u8, fat_exists_cb, fat_read_cb, fat_write_cb, fat_remove_cb, fat_list_cb)
+}
+
+fn mount_dev(dev: BlockDevice): Fat32 {
     let f = new Fat32()
-    f.mount()
+    f.mount_dev(dev)
     return f
+}
+
+fn mount(): Fat32 {
+    return mount_dev(disk.ata_device())
 }
