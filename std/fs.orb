@@ -1,0 +1,33 @@
+module fs
+
+@nogc
+@extern("orbis_fs_exists")
+fn exists(name: string): bool
+
+@nogc
+@extern("orbis_fs_touch")
+fn touch(name: string): bool
+
+@nogc
+@extern("orbis_fs_write")
+fn write(name: string, content: string): bool
+
+@nogc
+@extern("orbis_fs_read")
+fn read(name: string): string
+
+@nogc
+@extern("orbis_fs_remove")
+fn remove(name: string): bool
+
+@nogc
+@extern("orbis_fs_count")
+fn count(): u64
+
+@nogc
+@extern("orbis_fs_name_at")
+fn name_at(idx: u64): string
+
+@nogc
+@extern("orbis_fs_size_at")
+fn size_at(idx: u64): u64
