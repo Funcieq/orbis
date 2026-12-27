@@ -3,6 +3,17 @@ module fmt
 @extern("orbis_str_from_u64")
 fn u64(val: u64): string
 
+@extern("orbis_str_from_hex")
+fn hex_padded(val: u64, width: u64): string
+
+fn hex16(val: u64): string {
+    return hex_padded(val, 4)
+}
+
+fn hex64(val: u64): string {
+    return "0x" + hex_padded(val, 16)
+}
+
 fn size_mib(bytes: u64): string {
     return u64(bytes / (1024 * 1024)) + " MiB"
 }
