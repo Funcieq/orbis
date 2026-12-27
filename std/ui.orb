@@ -1,0 +1,135 @@
+module ui
+
+import canvas
+import fb
+import font
+
+class Rect {
+    x: i32
+    y: i32
+    w: i32
+    h: i32
+
+    @nogc
+    fn contains(self, px: i32, py: i32): bool {
+        return px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
+    }
+}
+
+fn rect(x: i32, y: i32, w: i32, h: i32): Rect {
+    let r = new Rect()
+    r.x = x
+    r.y = y
+    r.w = w
+    r.h = h
+    return r
+}
+
+class Button {
+    bounds: Rect
+    label: string
+    f: *u8
+    bg: u32
+    hover_bg: u32
+    border: u32
+    fg: u32
+
+    @nogc
+    fn hovered(self, mx: i32, my: i32): bool {
+        return self.bounds.contains(mx, my)
+    }
+
+    @nogc
+    fn clicked(self, mx: i32, my: i32, down: bool, was_down: bool): bool {
+        return down && !was_down && self.bounds.contains(mx, my)
+    }
+
+    @nogc
+    fn draw(self, c: Canvas, is_hovered: bool): void {
+        var fill = self.bg
+        if is_hovered {
+            fill = self.hover_bg
+        }
+        c.fill_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, fill)
+        c.draw_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, self.border)
+
+        let tw = c.measure_width(self.f, self.label, 1)
+        let th = font.height(self.f)
+        let tx = self.bounds.x + (self.bounds.w - tw) / 2
+        let ty = self.bounds.y + (self.bounds.h - th) / 2
+        c.draw_string(self.f, tx, ty, self.label, self.fg, 1)
+    }
+}
+
+fn button(x: i32, y: i32, w: i32, h: i32, label: string, f: *u8): Button {
+    let b = new Button()
+    b.bounds = rect(x, y, w, h)
+    b.label = label
+    b.f = f
+    b.bg = fb.rgb(30, 41, 59)
+    b.hover_bg = fb.rgb(51, 65, 85)
+    b.border = fb.rgb(56, 189, 248)
+    b.fg = fb.rgb(241, 245, 249)
+    return b
+}
+
+class Label {
+    x: i32
+    y: i32
+    text: string
+    color: u32
+    f: *u8
+    scale: i32
+
+    @nogc
+    fn draw(self, c: Canvas): void {
+        c.draw_string(self.f, self.x, self.y, self.text, self.color, self.scale)
+    }
+}
+
+fn label(x: i32, y: i32, text: string, color: u32, f: *u8, scale: i32): Label {
+    let l = new Label()
+    l.x = x
+    l.y = y
+    l.text = text
+    l.color = color
+    l.f = f
+    l.scale = scale
+    return l
+}
+
+class ProgressBar {
+    bounds: Rect
+    value: u64
+    max_value: u64
+    track: u32
+    fill: u32
+    border: u32
+
+    @nogc
+    fn draw(self, c: Canvas): void {
+        c.fill_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, self.track)
+        if self.max_value > 0 && self.value > 0 {
+            var fw = (self.value * (self.bounds.w as u64)) / self.max_value
+            if fw > (self.bounds.w as u64) {
+                fw = self.bounds.w as u64
+            }
+            if fw < 3 {
+                fw = 3
+            }
+            c.fill_rect(self.bounds.x, self.bounds.y, fw as i32, self.bounds.h, self.fill)
+        }
+        c.draw_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, self.border)
+    }
+}
+
+fn progress_bar(x: i32, y: i32, w: i32, h: i32, value: u64, max_value: u64, fill: u32): ProgressBar {
+    let p = new ProgressBar()
+    p.bounds = rect(x, y, w, h)
+    p.value = value
+    p.max_value = max_value
+    p.track = fb.rgb(15, 23, 42)
+    p.fill = fill
+    p.border = fb.rgb(71, 85, 105)
+    return p
+}
