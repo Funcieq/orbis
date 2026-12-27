@@ -23,6 +23,7 @@ const (
 	Fn
 	Struct
 	Class
+	Enum
 	Let
 	Var
 	If
@@ -80,6 +81,7 @@ var keywords = map[string]Kind{
 	"fn":       Fn,
 	"struct":   Struct,
 	"class":    Class,
+	"enum":     Enum,
 	"let":      Let,
 	"var":      Var,
 	"if":       If,
@@ -108,6 +110,7 @@ var kindNames = map[Kind]string{
 	Fn:        "fn",
 	Struct:    "struct",
 	Class:     "class",
+	Enum:      "enum",
 	Let:       "let",
 	Var:       "var",
 	If:        "if",

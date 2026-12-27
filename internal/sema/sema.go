@@ -18,6 +18,7 @@ const (
 	KindPtr
 	KindStruct
 	KindClass
+	KindEnum
 )
 
 // Type is a resolved semantic type.
@@ -29,9 +30,10 @@ type Type struct {
 	Signed   bool
 	Volatile bool
 	Elem     *Type
-	Fields   []FieldInfo
-	Methods  map[string]*FuncInfo
-	Packed   bool
+	Fields     []FieldInfo
+	Methods    map[string]*FuncInfo
+	EnumValues map[string]uint64
+	Packed     bool
 }
 
 // FieldInfo describes a single resolved struct or class field.
@@ -80,7 +82,7 @@ func (t *Type) Equal(other *Type) bool {
 		return t.Elem.Equal(other.Elem)
 	case KindInt:
 		return t.Size == other.Size && t.Signed == other.Signed
-	case KindStruct, KindClass:
+	case KindStruct, KindClass, KindEnum:
 		return t.Name == other.Name
 	default:
 		return true
@@ -148,6 +150,7 @@ type CheckedFile struct {
 	VarTypes    map[*ast.VarStmt]*Type
 	MethodCalls map[*ast.CallExpr]*FuncInfo
 	ModuleCalls map[*ast.CallExpr]*FuncInfo
+	EnumConsts  map[*ast.FieldExpr]uint64
 }
 
 type Checker struct {
@@ -178,6 +181,7 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		VarTypes:    make(map[*ast.VarStmt]*Type),
 		MethodCalls: make(map[*ast.CallExpr]*FuncInfo),
 		ModuleCalls: make(map[*ast.CallExpr]*FuncInfo),
+		EnumConsts:  make(map[*ast.FieldExpr]uint64),
 	}
 	c := &Checker{
 		out:            out,
@@ -281,6 +285,29 @@ func Check(file *ast.File) (*CheckedFile, error) {
 			t := &Type{Kind: KindClass, Name: d.Name}
 			c.out.Types[d.Name] = t
 			c.out.Classes = append(c.out.Classes, t)
+		case *ast.EnumDecl:
+			if _, exists := c.out.Types[d.Name]; exists {
+				return nil, fmt.Errorf("%s: duplicate type %q", d.Pos, d.Name)
+			}
+			vals := make(map[string]uint64, len(d.Variants))
+			var next uint64
+			for _, v := range d.Variants {
+				if _, dup := vals[v.Name]; dup {
+					return nil, fmt.Errorf("%s: duplicate enum variant %s.%s", v.Pos, d.Name, v.Name)
+				}
+				if v.HasValue {
+					next = v.Value
+				}
+				vals[v.Name] = next
+				next++
+			}
+			c.out.Types[d.Name] = &Type{
+				Kind:       KindEnum,
+				Name:       d.Name,
+				Size:       4,
+				Align:      4,
+				EnumValues: vals,
+			}
 		}
 	}
 
@@ -907,6 +934,18 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 		return t, nil
 
 	case *ast.FieldExpr:
+		if id, ok := e.Object.(*ast.Ident); ok {
+			if _, isLocal := c.lookupVar(id.Name); !isLocal {
+				if t, isType := c.out.Types[id.Name]; isType && t.Kind == KindEnum {
+					val, exists := t.EnumValues[e.Field]
+					if !exists {
+						return nil, fmt.Errorf("%s: enum %s has no variant %q", e.Pos, t.Name, e.Field)
+					}
+					c.out.EnumConsts[e] = val
+					return t, nil
+				}
+			}
+		}
 		objType, err := c.checkExpr(e.Object)
 		if err != nil {
 			return nil, err
@@ -1043,7 +1082,8 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 		if err != nil {
 			return nil, err
 		}
-		if (src.IsInteger() || src.IsPointerLike()) && (dst.IsInteger() || dst.IsPointerLike()) {
+		if (src.IsInteger() || src.IsPointerLike() || src.Kind == KindEnum) &&
+			(dst.IsInteger() || dst.IsPointerLike() || dst.Kind == KindEnum) {
 			return dst, nil
 		}
 		return nil, fmt.Errorf("%s: invalid cast from %s to %s", e.Pos, src, dst)

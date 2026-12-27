@@ -134,6 +134,8 @@ func (p *Parser) parseDecl() (ast.Decl, error) {
 		return p.parseStructDecl(attrs)
 	case lexer.Class:
 		return p.parseClassDecl(attrs)
+	case lexer.Enum:
+		return p.parseEnumDecl(attrs)
 	default:
 		t := p.cur()
 		return nil, fmt.Errorf("%s: expected top-level declaration, got %s", t.Pos, t.Kind)
@@ -369,6 +371,49 @@ func (p *Parser) parseClassDecl(attrs []ast.Attr) (*ast.ClassDecl, error) {
 		return nil, err
 	}
 	return &ast.ClassDecl{Attrs: attrs, Name: name.Text, TypeParams: typeParams, Fields: fields, Methods: methods, Pos: tok.Pos}, nil
+}
+
+func (p *Parser) parseEnumDecl(attrs []ast.Attr) (*ast.EnumDecl, error) {
+	tok, _ := p.expect(lexer.Enum)
+	name, err := p.expect(lexer.Ident)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := p.expect(lexer.LBrace); err != nil {
+		return nil, err
+	}
+	var variants []ast.EnumVariant
+	p.skipSemicolons()
+	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		vn, err := p.expect(lexer.Ident)
+		if err != nil {
+			return nil, err
+		}
+		v := ast.EnumVariant{Name: vn.Text, Pos: vn.Pos}
+		if p.cur().Kind == lexer.Eq {
+			p.advance()
+			valTok, err := p.expect(lexer.Int)
+			if err != nil {
+				return nil, err
+			}
+			clean := strings.ReplaceAll(valTok.Text, "_", "")
+			val, err := strconv.ParseUint(clean, 0, 64)
+			if err != nil {
+				return nil, fmt.Errorf("%s: invalid enum value %q: %w", valTok.Pos, valTok.Text, err)
+			}
+			v.HasValue = true
+			v.Value = val
+		}
+		variants = append(variants, v)
+		if p.cur().Kind == lexer.Comma {
+			p.advance()
+		}
+		p.skipSemicolons()
+	}
+	if _, err := p.expect(lexer.RBrace); err != nil {
+		return nil, err
+	}
+	return &ast.EnumDecl{Attrs: attrs, Name: name.Text, Variants: variants, Pos: tok.Pos}, nil
 }
 
 func (p *Parser) parseBlock() (*ast.Block, error) {

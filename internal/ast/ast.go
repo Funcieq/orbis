@@ -120,6 +120,28 @@ func (c *ClassDecl) GetPos() lexer.Pos {
 	return c.Pos
 }
 
+// EnumVariant is a single named variant inside an enum declaration.
+type EnumVariant struct {
+	Name     string
+	HasValue bool
+	Value    uint64
+	Pos      lexer.Pos
+}
+
+// EnumDecl represents a strongly-typed integer enum declaration.
+type EnumDecl struct {
+	Attrs    []Attr
+	Name     string
+	Variants []EnumVariant
+	Pos      lexer.Pos
+}
+
+func (*EnumDecl) declNode()          {}
+func (e *EnumDecl) GetAttrs() []Attr { return e.Attrs }
+func (e *EnumDecl) GetPos() lexer.Pos {
+	return e.Pos
+}
+
 // Block is a braced list of statements.
 type Block struct {
 	Stmts []Stmt

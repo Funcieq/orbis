@@ -68,7 +68,7 @@ func qbeType(t *sema.Type) string {
 		return ""
 	}
 	switch t.Kind {
-	case sema.KindBool, sema.KindInt:
+	case sema.KindBool, sema.KindInt, sema.KindEnum:
 		if t.Size == 8 {
 			return "l"
 		}
@@ -87,7 +87,7 @@ func qbeStoreOp(t *sema.Type) string {
 	if t.Kind == sema.KindInt && t.Size == 2 {
 		return "storeh"
 	}
-	if t.Kind == sema.KindInt && t.Size == 4 {
+	if t.Kind == sema.KindInt && t.Size == 4 || t.Kind == sema.KindEnum {
 		return "storew"
 	}
 	return "storel"
@@ -100,7 +100,7 @@ func qbeLoadOp(t *sema.Type) string {
 	if t.Kind == sema.KindInt && t.Size == 2 {
 		return "loaduh"
 	}
-	if t.Kind == sema.KindInt && t.Size == 4 {
+	if t.Kind == sema.KindInt && t.Size == 4 || t.Kind == sema.KindEnum {
 		if t.Signed {
 			return "loadsw"
 		}
@@ -550,6 +550,9 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		return t, nil
 
 	case *ast.FieldExpr:
+		if val, ok := e.cf.EnumConsts[ex]; ok {
+			return fmt.Sprintf("%d", val), nil
+		}
 		addr, ft, err := e.emitFieldAddr(ex)
 		if err != nil {
 			return "", err
