@@ -482,3 +482,26 @@ fn main(): void {
 		}
 	}
 }
+
+func TestArrayLiteralIndexAndLen(t *testing.T) {
+	src := `
+module test
+@entry
+fn main(): void {
+	let nums = [10, 20, 30]
+	nums[1] = 99
+	let x = nums[1]
+	let n = nums.len()
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"call $orbis_array_alloc(l 3, l 4, l 0)",
+		"call $orbis_panic(",
+		"loadl",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in array IR\nIR:\n%s", want, ir)
+		}
+	}
+}
