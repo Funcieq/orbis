@@ -1,0 +1,5 @@
+module sys
+
+@nogc
+@extern("orbis_test_div0")
+fn test_div0(): void
