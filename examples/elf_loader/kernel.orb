@@ -1,0 +1,57 @@
+module elf_loader_demo
+
+import console
+import elf
+import mem
+import mod
+import serial
+import sys
+import vmm
+
+@entry
+fn kmain(): void {
+    console.init()
+    console.println("Orbis ELF64 Loader Demo")
+    serial.writeln("Orbis ELF64 Loader Demo booting...")
+
+    if mod.count() == 0 {
+        console.println("ERROR: no Limine boot module attached")
+        serial.writeln("ELF64 FAIL: no boot module")
+        return
+    }
+
+    let data = mod.addr(0)
+    let size = mod.size(0)
+    console.println("Module 0 loaded ({size} bytes)")
+    serial.writeln("Module 0 loaded ({size} bytes)")
+
+    if !elf.validate(data, size) {
+        console.println("ERROR: invalid ELF64 x86_64 image")
+        serial.writeln("ELF64 FAIL: invalid image")
+        return
+    }
+
+    var entry_addr: u64 = 0
+    if !elf.load(data, size, &entry_addr) {
+        console.println("ERROR: failed to map ELF64 segments")
+        serial.writeln("ELF64 FAIL: load failed")
+        return
+    }
+
+    let stack_phys = mem.alloc_page()
+    let stack_va: u64 = 0x0000000000800000
+    if !vmm.map(stack_va, stack_phys, vmm.flag_write() | vmm.flag_user()) {
+        console.println("ERROR: failed to map user stack")
+        serial.writeln("ELF64 FAIL: stack map failed")
+        return
+    }
+
+    console.println("Jumping to ring 3 user ELF64...")
+    let rc = sys.enter_usermode(entry_addr, stack_va + 4096)
+
+    vmm.unmap(stack_va)
+    mem.free_page(stack_phys)
+
+    console.println("User ELF64 exited with code {rc}")
+    serial.writeln("ELF64 EXIT CODE: {rc}")
+}
