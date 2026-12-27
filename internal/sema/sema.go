@@ -301,11 +301,23 @@ func Check(file *ast.File) (*CheckedFile, error) {
 				vals[v.Name] = next
 				next++
 			}
+			base := I32Type
+			if d.BaseType != nil {
+				var err error
+				base, err = c.resolveType(d.BaseType)
+				if err != nil {
+					return nil, err
+				}
+				if !base.IsInteger() {
+					return nil, fmt.Errorf("%s: enum backing type must be an integer, got %s", d.BaseType.Pos, base)
+				}
+			}
 			c.out.Types[d.Name] = &Type{
 				Kind:       KindEnum,
 				Name:       d.Name,
-				Size:       4,
-				Align:      4,
+				Size:       base.Size,
+				Align:      base.Align,
+				Signed:     base.Signed,
 				EnumValues: vals,
 			}
 		}

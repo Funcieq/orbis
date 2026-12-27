@@ -132,6 +132,7 @@ type EnumVariant struct {
 type EnumDecl struct {
 	Attrs    []Attr
 	Name     string
+	BaseType *TypeRef // optional backing integer type (defaults to i32)
 	Variants []EnumVariant
 	Pos      lexer.Pos
 }

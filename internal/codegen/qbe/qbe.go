@@ -81,26 +81,26 @@ func qbeType(t *sema.Type) string {
 }
 
 func qbeStoreOp(t *sema.Type) string {
-	if t.Kind == sema.KindBool || (t.Kind == sema.KindInt && t.Size == 1) {
+	if t.Kind == sema.KindBool || ((t.Kind == sema.KindInt || t.Kind == sema.KindEnum) && t.Size == 1) {
 		return "storeb"
 	}
-	if t.Kind == sema.KindInt && t.Size == 2 {
+	if (t.Kind == sema.KindInt || t.Kind == sema.KindEnum) && t.Size == 2 {
 		return "storeh"
 	}
-	if t.Kind == sema.KindInt && t.Size == 4 || t.Kind == sema.KindEnum {
+	if (t.Kind == sema.KindInt || t.Kind == sema.KindEnum) && t.Size == 4 {
 		return "storew"
 	}
 	return "storel"
 }
 
 func qbeLoadOp(t *sema.Type) string {
-	if t.Kind == sema.KindBool || (t.Kind == sema.KindInt && t.Size == 1) {
+	if t.Kind == sema.KindBool || ((t.Kind == sema.KindInt || t.Kind == sema.KindEnum) && t.Size == 1) {
 		return "loadub"
 	}
-	if t.Kind == sema.KindInt && t.Size == 2 {
+	if (t.Kind == sema.KindInt || t.Kind == sema.KindEnum) && t.Size == 2 {
 		return "loaduh"
 	}
-	if t.Kind == sema.KindInt && t.Size == 4 || t.Kind == sema.KindEnum {
+	if (t.Kind == sema.KindInt || t.Kind == sema.KindEnum) && t.Size == 4 {
 		if t.Signed {
 			return "loadsw"
 		}

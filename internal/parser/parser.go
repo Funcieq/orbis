@@ -379,6 +379,14 @@ func (p *Parser) parseEnumDecl(attrs []ast.Attr) (*ast.EnumDecl, error) {
 	if err != nil {
 		return nil, err
 	}
+	var baseType *ast.TypeRef
+	if p.cur().Kind == lexer.Colon {
+		p.advance()
+		baseType, err = p.parseType()
+		if err != nil {
+			return nil, err
+		}
+	}
 	if _, err := p.expect(lexer.LBrace); err != nil {
 		return nil, err
 	}
@@ -413,7 +421,7 @@ func (p *Parser) parseEnumDecl(attrs []ast.Attr) (*ast.EnumDecl, error) {
 	if _, err := p.expect(lexer.RBrace); err != nil {
 		return nil, err
 	}
-	return &ast.EnumDecl{Attrs: attrs, Name: name.Text, Variants: variants, Pos: tok.Pos}, nil
+	return &ast.EnumDecl{Attrs: attrs, Name: name.Text, BaseType: baseType, Variants: variants, Pos: tok.Pos}, nil
 }
 
 func (p *Parser) parseBlock() (*ast.Block, error) {
