@@ -6,10 +6,11 @@
 #include "pmm.h"
 #include "sched.h"
 
-#define SCHED_MAX_TASKS   16
-#define SCHED_STACK_PAGES 4ULL /* 16 KiB per task */
-#define SCHED_STACK_SIZE  (SCHED_STACK_PAGES * ORBIS_PAGE_SIZE)
-#define KTHREAD_NAME_MAX  32
+#define SCHED_MAX_TASKS     16
+#define SCHED_STACK_PAGES   4ULL /* 16 KiB per task */
+#define SCHED_STACK_SIZE    (SCHED_STACK_PAGES * ORBIS_PAGE_SIZE)
+#define SCHED_QUANTUM_TICKS 2ULL /* 20 ms at 100 Hz PIT */
+#define KTHREAD_NAME_MAX    32
 
 typedef enum TaskState {
     TASK_FREE = 0,
@@ -39,6 +40,20 @@ static Task tasks[SCHED_MAX_TASKS];
 static uint64_t current_idx = 0;
 static uint64_t next_task_id = 1;
 static uint64_t switch_count = 0;
+static volatile int preempt_enabled = 0;
+static uint64_t slice_ticks = 0;
+
+static inline uint64_t irq_save_disable(void) {
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+static inline void irq_restore(uint64_t flags) {
+    if (flags & (1ULL << 9)) {
+        __asm__ volatile ("sti" : : : "memory");
+    }
+}
 
 static void copy_name(char *dst, const char *src) {
     if (!src) {
@@ -53,6 +68,8 @@ static void copy_name(char *dst, const char *src) {
 }
 
 static void task_trampoline(void) {
+    /* Ensure interrupts are enabled even if first entered via IRQ0 preemption. */
+    __asm__ volatile ("sti");
     Task *t = &tasks[current_idx];
     if (t->kt_entry) {
         int64_t rc = t->kt_entry(t->kt_arg);
@@ -88,6 +105,7 @@ void orbis_sched_init(void) {
 }
 
 static uint64_t alloc_task_slot(const char *name, OrbisTaskFn task_fn, OrbisKthreadFn kt_fn, void *arg) {
+    uint64_t flags = irq_save_disable();
     uint64_t slot = 0;
     for (uint64_t i = 1; i < SCHED_MAX_TASKS; i++) {
         if (tasks[i].state == TASK_FREE || tasks[i].state == TASK_DONE) {
@@ -96,6 +114,7 @@ static uint64_t alloc_task_slot(const char *name, OrbisTaskFn task_fn, OrbisKthr
         }
     }
     if (slot == 0) {
+        irq_restore(flags);
         return 0;
     }
 
@@ -103,6 +122,7 @@ static uint64_t alloc_task_slot(const char *name, OrbisTaskFn task_fn, OrbisKthr
     if (stack_phys == 0) {
         stack_phys = orbis_pmm_alloc_pages(SCHED_STACK_PAGES);
         if (stack_phys == 0) {
+            irq_restore(flags);
             return 0;
         }
     }
@@ -130,7 +150,9 @@ static uint64_t alloc_task_slot(const char *name, OrbisTaskFn task_fn, OrbisKthr
     tasks[slot].exit_code = 0;
     tasks[slot].wake_tick = 0;
     copy_name(tasks[slot].name, name);
-    return tasks[slot].id;
+    uint64_t id = tasks[slot].id;
+    irq_restore(flags);
+    return id;
 }
 
 uint64_t orbis_sched_spawn(OrbisTaskFn fn) {
@@ -191,7 +213,29 @@ void orbis_kthread_sleep_ms(uint64_t ms) {
     orbis_sched_yield();
 }
 
+void orbis_sched_set_preempt(int enabled) {
+    preempt_enabled = enabled ? 1 : 0;
+    slice_ticks = 0;
+}
+
+int orbis_sched_preempt_enabled(void) {
+    return preempt_enabled;
+}
+
+void orbis_sched_tick(void) {
+    if (!preempt_enabled) {
+        return;
+    }
+    slice_ticks++;
+    if (slice_ticks < SCHED_QUANTUM_TICKS) {
+        return;
+    }
+    slice_ticks = 0;
+    orbis_sched_yield();
+}
+
 void orbis_sched_yield(void) {
+    uint64_t flags = irq_save_disable();
     wake_sleeping_tasks();
 
     uint64_t prev = current_idx;
@@ -205,6 +249,7 @@ void orbis_sched_yield(void) {
         }
     }
     if (next == prev) {
+        irq_restore(flags);
         return;
     }
 
@@ -219,6 +264,7 @@ void orbis_sched_yield(void) {
     switch_count++;
 
     orbis_context_switch(&tasks[prev].rsp, tasks[next].rsp);
+    irq_restore(flags);
 }
 
 uint64_t orbis_sched_current_id(void) {
@@ -299,5 +345,51 @@ void orbis_sched_demo(void) {
         orbis_serial_write("KTHREAD OK (interleaved ABAB, join ok)\n");
     } else {
         orbis_serial_write("KTHREAD FAIL\n");
+    }
+}
+
+static volatile uint64_t preempt_hits_a = 0;
+static volatile uint64_t preempt_hits_b = 0;
+static volatile int preempt_stop = 0;
+
+static int64_t preempt_worker(void *arg) {
+    volatile uint64_t *hits = (volatile uint64_t *)arg;
+    /* Deliberately never calls yield() — relies solely on IRQ0 preemption. */
+    while (!preempt_stop) {
+        (*hits)++;
+        __asm__ volatile ("pause");
+    }
+    return 0;
+}
+
+void orbis_sched_preempt_demo(void) {
+    preempt_hits_a = 0;
+    preempt_hits_b = 0;
+    preempt_stop = 0;
+    uint64_t sw_before = switch_count;
+
+    uint64_t ta = orbis_kthread_spawn("preempt_a", preempt_worker, (void *)&preempt_hits_a);
+    uint64_t tb = orbis_kthread_spawn("preempt_b", preempt_worker, (void *)&preempt_hits_b);
+
+    orbis_sched_set_preempt(1);
+    /* Busy-wait for a few timer slices so IRQ0 preempts across kernel + workers. */
+    uint64_t start = orbis_timer_ticks();
+    while (orbis_timer_ticks() - start < 10ULL) {
+        __asm__ volatile ("pause");
+    }
+
+    preempt_stop = 1;
+    int64_t ra = 0;
+    int64_t rb = 0;
+    orbis_kthread_join(ta, &ra);
+    orbis_kthread_join(tb, &rb);
+    uint64_t sw_delta = switch_count - sw_before;
+
+    if (preempt_hits_a > 0 && preempt_hits_b > 0 && sw_delta >= 2) {
+        orbis_serial_write("PREEMPT OK (IRQ0 switched ");
+        orbis_serial_write_u64(sw_delta);
+        orbis_serial_write(" times)\n");
+    } else {
+        orbis_serial_write("PREEMPT FAIL\n");
     }
 }

@@ -9,10 +9,14 @@ typedef int64_t (*OrbisKthreadFn)(void *arg);
 void orbis_sched_init(void);
 uint64_t orbis_sched_spawn(OrbisTaskFn fn);
 void orbis_sched_yield(void);
+void orbis_sched_tick(void);
+void orbis_sched_set_preempt(int enabled);
+int orbis_sched_preempt_enabled(void);
 uint64_t orbis_sched_current_id(void);
 uint64_t orbis_sched_task_count(void);
 uint64_t orbis_sched_switches(void);
 void orbis_sched_demo(void);
+void orbis_sched_preempt_demo(void);
 
 /* Kernel thread (kthread) API */
 uint64_t orbis_kthread_spawn(const char *name, OrbisKthreadFn fn, void *arg);

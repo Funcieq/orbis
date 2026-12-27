@@ -4,6 +4,7 @@
 #include "io.h"
 #include "keyboard.h"
 #include "pmm.h"
+#include "sched.h"
 #include "vmm.h"
 
 #define PIC1_CMD  0x20
@@ -280,6 +281,9 @@ void orbis_isr_dispatch(InterruptFrame *frame) {
     if (frame->vector == 32) {
         pit_ticks++;
         pic_send_eoi(0);
+        if ((frame->cs & 3) == 0) {
+            orbis_sched_tick();
+        }
         return;
     }
     if (frame->vector == 33) {
