@@ -19,3 +19,15 @@ fn switches(): u64
 @nogc
 @extern("orbis_sched_demo")
 fn demo(): void
+
+@nogc
+@extern("orbis_sched_preempt_demo")
+fn preempt_demo(): void
+
+@nogc
+@extern("orbis_sched_set_preempt")
+fn set_preempt(enabled: bool): void
+
+@nogc
+@extern("orbis_sched_preempt_enabled")
+fn preempt_enabled(): bool
