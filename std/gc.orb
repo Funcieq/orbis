@@ -15,3 +15,7 @@ fn live_bytes(): u64
 @nogc
 @extern("orbis_gc_collections")
 fn collections(): u64
+
+@nogc
+@extern("orbis_gc_heap_bytes")
+fn heap_bytes(): u64

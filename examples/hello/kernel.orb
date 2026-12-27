@@ -45,11 +45,13 @@ fn stress_auto_gc(): void {
 fn print_gc_stats(): void {
     console.print("GC collections: ")
     console.print_u64(gc.collections())
-    console.print(", live objects: ")
+    console.print(", live: ")
     console.print_u64(gc.live_objects())
-    console.print(", live bytes: ")
+    console.print(" objs (")
     console.print_u64(gc.live_bytes())
-    console.println("")
+    console.print(" B), heap: ")
+    console.print_u64(gc.heap_bytes() / 1024)
+    console.println(" KiB")
 }
 
 @nogc
