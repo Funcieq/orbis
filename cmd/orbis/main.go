@@ -283,7 +283,7 @@ func cmdBuild(opts buildOpts) string {
 	run("as", "--64", "-o", obj, asm)
 
 	rtCSrcs := []string{
-		"boot.c", "io.c", "fb.c", "console.c", "keyboard.c", "mouse.c", "interrupts.c",
+		"boot.c", "io.c", "fb.c", "font.c", "console.c", "keyboard.c", "mouse.c", "interrupts.c",
 		"pmm.c", "vmm.c",
 		"sched.c", "smp.c", "sync.c", "gc.c",
 	}
