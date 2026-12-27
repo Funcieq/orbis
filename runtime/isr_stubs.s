@@ -160,6 +160,7 @@ orbis_usermode_return:
     popq %r12
     popq %rbx
     popq %rbp
+    sti
     ret
 
 .section .bss
