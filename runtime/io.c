@@ -94,3 +94,31 @@ void orbis_panic(const char *msg) {
     orbis_serial_write("\n");
     orbis_halt();
 }
+
+uint8_t orbis_inb(uint16_t port) {
+    return inb(port);
+}
+
+void orbis_outb(uint16_t port, uint8_t val) {
+    outb(port, val);
+}
+
+uint16_t orbis_inw(uint16_t port) {
+    uint16_t ret;
+    __asm__ volatile ("inw %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+
+void orbis_outw(uint16_t port, uint16_t val) {
+    __asm__ volatile ("outw %0, %1" : : "a"(val), "Nd"(port));
+}
+
+uint32_t orbis_inl(uint16_t port) {
+    uint32_t ret;
+    __asm__ volatile ("inl %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
+
+void orbis_outl(uint16_t port, uint32_t val) {
+    __asm__ volatile ("outl %0, %1" : : "a"(val), "Nd"(port));
+}

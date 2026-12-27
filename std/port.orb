@@ -1,0 +1,25 @@
+module port
+
+@nogc
+@extern("orbis_inb")
+fn inb(port: u16): u8
+
+@nogc
+@extern("orbis_outb")
+fn outb(port: u16, val: u8): void
+
+@nogc
+@extern("orbis_inw")
+fn inw(port: u16): u16
+
+@nogc
+@extern("orbis_outw")
+fn outw(port: u16, val: u16): void
+
+@nogc
+@extern("orbis_inl")
+fn inl(port: u16): u32
+
+@nogc
+@extern("orbis_outl")
+fn outl(port: u16, val: u32): void
