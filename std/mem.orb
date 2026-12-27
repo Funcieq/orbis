@@ -1,0 +1,36 @@
+module mem
+
+@nogc
+@extern("orbis_pmm_total_bytes")
+fn total_bytes(): u64
+
+@nogc
+@extern("orbis_pmm_free_bytes")
+fn free_bytes(): u64
+
+@nogc
+@extern("orbis_pmm_used_bytes")
+fn used_bytes(): u64
+
+@nogc
+@extern("orbis_pmm_alloc_page")
+fn alloc_page(): u64
+
+@nogc
+@extern("orbis_pmm_free_page")
+fn free_page(phys: u64): void
+
+@nogc
+fn total_mb(): u64 {
+    return total_bytes() / (1024 * 1024)
+}
+
+@nogc
+fn free_mb(): u64 {
+    return free_bytes() / (1024 * 1024)
+}
+
+@nogc
+fn used_kb(): u64 {
+    return used_bytes() / 1024
+}
