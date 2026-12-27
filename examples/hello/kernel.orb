@@ -1,20 +1,9 @@
 module hello
 
-import serial
+import console
 import fb
 import gc
-
-class Rect {
-    x: u32
-    y: u32
-    w: u32
-    h: u32
-
-    @nogc
-    fn draw(self, rgb: u32): void {
-        fb.fill_rect(self.x, self.y, self.w, self.h, rgb)
-    }
-}
+import serial
 
 class Node {
     value: i32
@@ -25,17 +14,9 @@ class Greeter {
     msg: string
 
     fn announce(self): void {
+        console.println(self.msg)
         serial.writeln(self.msg)
     }
-}
-
-@nogc
-fn log_fb_info(): void {
-    serial.write("Framebuffer: ")
-    serial.write_u64(fb.width())
-    serial.write("x")
-    serial.write_u64(fb.height())
-    serial.write("\n")
 }
 
 fn spawn_cycle(val: i32): void {
@@ -49,7 +30,7 @@ fn spawn_cycle(val: i32): void {
 }
 
 fn stress_auto_gc(): void {
-    defer serial.writeln("defer: stress_auto_gc done")
+    defer console.println("GC stress loop finished (defer ran)")
     var i: i32 = 0
     while i < 5000 {
         spawn_cycle(i)
@@ -59,19 +40,27 @@ fn stress_auto_gc(): void {
 
 @entry
 fn kmain(): void {
-    serial.writeln("Orbis v0.4 booting...")
-    log_fb_info()
+    let bg = fb.rgb(15, 23, 42)
+    let fg = fb.rgb(226, 232, 240)
+    let accent = fb.rgb(56, 189, 248)
 
-    let bg: u32 = ((16 << 16) | (24 << 8) | 40) as u32
-    let accent: u32 = ((56 << 16) | (189 << 8) | 248) as u32
-    fb.clear(bg)
+    console.set_color(fg, bg)
+    console.clear()
+    fb.fill_rect(0, 0, fb.width() as u32, 8, accent)
 
-    let banner = new Rect()
-    banner.x = 64
-    banner.y = 64
-    banner.w = 320
-    banner.h = 48
-    banner.draw(accent)
+    console.set_color(accent, bg)
+    console.println("Orbis OS v0.5")
+    console.set_color(fg, bg)
+    console.println("High-level console + automatic precise GC")
+    console.println("")
+
+    serial.writeln("Orbis OS v0.5 booting...")
+
+    console.print("Resolution: ")
+    console.print_u64(fb.width())
+    console.print("x")
+    console.print_u64(fb.height())
+    console.println("")
 
     let g = new Greeter()
     g.msg = "Hello from Orbis managed heap!"
@@ -81,13 +70,21 @@ fn kmain(): void {
     stress_auto_gc()
 
     let runs = gc.collections()
+    console.print("Automatic GC collections: ")
+    console.print_u64(runs)
+    console.println("")
+
     serial.write("Automatic GC collections: ")
     serial.write_u64(runs)
     serial.write("\n")
 
     if runs > 0 {
+        console.set_color(fb.rgb(74, 222, 128), bg)
+        console.println("Status: AUTO GC OK")
         serial.writeln("AUTO GC OK")
     } else {
+        console.set_color(fb.rgb(248, 113, 113), bg)
+        console.println("Status: AUTO GC FAIL")
         serial.writeln("AUTO GC FAIL")
     }
 }

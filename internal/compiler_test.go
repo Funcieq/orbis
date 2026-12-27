@@ -218,7 +218,7 @@ func TestStdlibImportLoader(t *testing.T) {
 	}
 	for _, want := range []string{
 		"call $serial_writeln(",
-		"call $orbis_fb_clear(",
+		"call $orbis_console_clear(",
 		"call $orbis_gc_collections()",
 	} {
 		if !strings.Contains(ir, want) {
