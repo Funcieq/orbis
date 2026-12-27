@@ -10,6 +10,7 @@ import gc
 import input
 import kthread
 import mem
+import mouse
 import pci
 import rtc
 import sched
@@ -251,6 +252,10 @@ fn show_help(): void {
     console.set_color(dim, bg)
     console.println("framebuffer RGB showcase")
     console.set_color(accent, bg)
+    console.print("  mouse    ")
+    console.set_color(dim, bg)
+    console.println("show PS/2 mouse position and buttons")
+    console.set_color(accent, bg)
     console.print("  lspci    ")
     console.set_color(dim, bg)
     console.println("list discovered PCI devices")
@@ -399,6 +404,9 @@ fn kmain(): void {
             "info" => { show_info() }
             "sysmon" => { show_sysmon() }
             "gfx" => { show_gfx_demo() }
+            "mouse" => {
+                console.println("Mouse ready={mouse.ready()} pos=({mouse.x()}, {mouse.y()}) left={mouse.left()} right={mouse.right()} packets={mouse.packets()}")
+            }
             "lspci" => { list_pci() }
             "date" => { console.println(format_date()) }
             "ls" => { list_files(rfs) }
