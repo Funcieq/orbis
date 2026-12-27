@@ -219,7 +219,7 @@ func TestStdlibImportLoader(t *testing.T) {
 	for _, want := range []string{
 		"call $serial_writeln(",
 		"call $orbis_fb_clear(",
-		"call $orbis_gc_collect()",
+		"call $orbis_gc_collections()",
 	} {
 		if !strings.Contains(ir, want) {
 			t.Errorf("expected %q in IR from stdlib-imported kernel\nIR:\n%s", want, ir)
