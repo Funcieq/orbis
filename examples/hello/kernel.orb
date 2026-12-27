@@ -1,0 +1,69 @@
+module hello
+
+@nogc
+@extern("orbis_serial_write")
+fn serial_write(msg: string): void
+
+@nogc
+@extern("orbis_serial_write_u64")
+fn serial_write_u64(val: u64): void
+
+@nogc
+@extern("orbis_gc_collect")
+fn gc_collect(): void
+
+@nogc
+@extern("orbis_gc_live_objects")
+fn gc_live_objects(): u64
+
+class Node {
+    value: i32
+    next: Node
+}
+
+class Greeter {
+    msg: string
+}
+
+@nogc
+fn log_line(s: string): void {
+    serial_write(s)
+    serial_write("\n")
+}
+
+fn spawn_garbage(): void {
+    let a = new Node()
+    let b = new Node()
+    a.value = 100
+    b.value = 200
+    // Reference cycle that must be reclaimed by the precise GC.
+    a.next = b
+    b.next = a
+}
+
+@entry
+fn kmain(): void {
+    log_line("Orbis v0.1 booting...")
+
+    let g = new Greeter()
+    g.msg = "Hello from Orbis managed heap!"
+    log_line(g.msg)
+
+    spawn_garbage()
+    let before = gc_live_objects()
+    serial_write("GC live before collect: ")
+    serial_write_u64(before)
+    serial_write("\n")
+
+    gc_collect()
+    let after = gc_live_objects()
+    serial_write("GC live after collect: ")
+    serial_write_u64(after)
+    serial_write("\n")
+
+    if after == 1 {
+        log_line("GC OK")
+    } else {
+        log_line("GC FAIL")
+    }
+}
