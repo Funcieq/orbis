@@ -279,6 +279,14 @@ fn show_help(): void {
     console.set_color(dim, bg)
     console.println("delete a file from FAT32 ATA disk")
     console.set_color(accent, bg)
+    console.print("  fatmkdir ")
+    console.set_color(dim, bg)
+    console.println("create a directory on FAT32 disk")
+    console.set_color(accent, bg)
+    console.print("  fatcd    ")
+    console.set_color(dim, bg)
+    console.println("change current FAT32 directory")
+    console.set_color(accent, bg)
     console.print("  clear    ")
     console.set_color(dim, bg)
     console.println("redraw desktop banner")
@@ -362,6 +370,18 @@ fn kmain(): void {
         } else {
             serial.writeln("FAT32 WRITE FAIL")
         }
+        if f32.mkdir("LOGS") && f32.cd("logs") {
+            f32.write_file("BOOT.TXT", "Log from subdir!")
+            let log_check = f32.read_file("boot.txt")
+            f32.cd("..")
+            if log_check == "Log from subdir!" {
+                serial.writeln("FAT32 SUBDIR OK (LOGS/BOOT.TXT)")
+            } else {
+                serial.writeln("FAT32 SUBDIR MISMATCH")
+            }
+        } else {
+            serial.writeln("FAT32 SUBDIR FAIL")
+        }
     }
     serial.writeln("NOVAOS BOOT OK")
 
@@ -386,12 +406,16 @@ fn kmain(): void {
                 if !f32.mounted {
                     console.println("FAT32: not mounted")
                 } else {
-                    let entries = f32.list_root()
+                    let entries = f32.list_cwd()
                     if entries.len() == 0 {
                         console.println("  (empty)")
                     } else {
                         for name in entries {
-                            console.println("  {name}")
+                            if f32.is_dir(name) {
+                                console.println("  [DIR] {name}")
+                            } else {
+                                console.println("  {name}")
+                            }
                         }
                     }
                 }
@@ -456,6 +480,22 @@ fn kmain(): void {
                         console.println("Deleted FAT32 {name}")
                     } else {
                         console.println("FAT32 file not found: {name}")
+                    }
+                } else if str.starts_with(cmd, "fatmkdir ") {
+                    let name = str.substr(cmd, 9, str.len(cmd) - 9)
+                    if !f32.mounted {
+                        console.println("FAT32: not mounted")
+                    } else if f32.mkdir(name) {
+                        console.println("Created FAT32 dir {name}")
+                    } else {
+                        console.println("FAT32 mkdir failed: {name}")
+                    }
+                } else if str.starts_with(cmd, "fatcd ") {
+                    let name = str.substr(cmd, 6, str.len(cmd) - 6)
+                    if !f32.mounted {
+                        console.println("FAT32: not mounted")
+                    } else if !f32.cd(name) {
+                        console.println("FAT32 dir not found: {name}")
                     }
                 } else if str.starts_with(cmd, "rm ") {
                     let name = str.substr(cmd, 3, str.len(cmd) - 3)
