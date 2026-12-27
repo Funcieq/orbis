@@ -68,43 +68,31 @@ fn run_shell(): void {
 
         if cmd == "" {
             // Ignore empty line
+        } else if cmd == "help" {
+            console.println("Commands: help, ver, fb, gc, clear, halt")
+        } else if cmd == "ver" {
+            console.println("Orbis OS v0.6 (QBE + Limine + precise shadow-stack GC)")
+        } else if cmd == "fb" {
+            console.print("Framebuffer: ")
+            console.print_u64(fb.width())
+            console.print("x")
+            console.print_u64(fb.height())
+            console.println("")
+        } else if cmd == "gc" {
+            print_gc_stats()
+        } else if cmd == "clear" {
+            console.clear()
+            fb.fill_rect(0, 0, fb.width() as u32, 8, accent)
+        } else if cmd == "halt" {
+            console.set_color(warn, bg)
+            console.println("Halting system.")
+            serial.writeln("System halted by user.")
+            return
         } else {
-            if cmd == "help" {
-                console.println("Commands: help, ver, fb, gc, clear, halt")
-            } else {
-                if cmd == "ver" {
-                    console.println("Orbis OS v0.6 (QBE + Limine + precise shadow-stack GC)")
-                } else {
-                    if cmd == "fb" {
-                        console.print("Framebuffer: ")
-                        console.print_u64(fb.width())
-                        console.print("x")
-                        console.print_u64(fb.height())
-                        console.println("")
-                    } else {
-                        if cmd == "gc" {
-                            print_gc_stats()
-                        } else {
-                            if cmd == "clear" {
-                                console.clear()
-                                fb.fill_rect(0, 0, fb.width() as u32, 8, accent)
-                            } else {
-                                if cmd == "halt" {
-                                    console.set_color(warn, bg)
-                                    console.println("Halting system.")
-                                    serial.writeln("System halted by user.")
-                                    return
-                                } else {
-                                    console.set_color(warn, bg)
-                                    console.print("Unknown command: ")
-                                    console.println(cmd)
-                                    console.set_color(fg, bg)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            console.set_color(warn, bg)
+            console.print("Unknown command: ")
+            console.println(cmd)
+            console.set_color(fg, bg)
         }
     }
 }
