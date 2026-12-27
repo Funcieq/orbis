@@ -2,16 +2,16 @@ module fb
 
 @nogc
 @extern("orbis_fb_width")
-fn fb_width(): u64
+fn width(): u64
 
 @nogc
 @extern("orbis_fb_height")
-fn fb_height(): u64
+fn height(): u64
 
 @nogc
 @extern("orbis_fb_clear")
-fn fb_clear(rgb: u32): void
+fn clear(rgb: u32): void
 
 @nogc
 @extern("orbis_fb_fill_rect")
-fn fb_fill_rect(x: u32, y: u32, w: u32, h: u32, rgb: u32): void
+fn fill_rect(x: u32, y: u32, w: u32, h: u32, rgb: u32): void

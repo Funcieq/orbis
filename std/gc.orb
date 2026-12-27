@@ -2,16 +2,16 @@ module gc
 
 @nogc
 @extern("orbis_gc_collect")
-fn gc_collect(): void
+fn collect(): void
 
 @nogc
 @extern("orbis_gc_live_objects")
-fn gc_live_objects(): u64
+fn live_objects(): u64
 
 @nogc
 @extern("orbis_gc_live_bytes")
-fn gc_live_bytes(): u64
+fn live_bytes(): u64
 
 @nogc
 @extern("orbis_gc_collections")
-fn gc_collections(): u64
+fn collections(): u64
