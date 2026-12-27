@@ -53,16 +53,11 @@ fn stress_auto_gc(): void {
 }
 
 fn print_gc_stats(): void {
-    console.println("GC collections: " + fmt.u64(gc.collections()) +
-        ", live: " + fmt.u64(gc.live_objects()) + " objs (" +
-        fmt.u64(gc.live_bytes()) + " B), heap: " +
-        fmt.size_kib(gc.heap_bytes()))
+    console.println("GC collections: {gc.collections()}, live: {gc.live_objects()} objs ({gc.live_bytes()} B), heap: {fmt.size_kib(gc.heap_bytes())}")
 }
 
 fn print_mem_stats(): void {
-    console.println("RAM usable: " + fmt.size_mib(mem.total_bytes()) +
-        ", free: " + fmt.size_mib(mem.free_bytes()) +
-        ", used: " + fmt.size_kib(mem.used_bytes()))
+    console.println("RAM usable: {fmt.size_mib(mem.total_bytes())}, free: {fmt.size_mib(mem.free_bytes())}, used: {fmt.size_kib(mem.used_bytes())}")
 }
 
 @nogc
@@ -192,7 +187,7 @@ fn pad2(v: u64): string {
 
 fn print_disk_info(): void {
     if disk.present() {
-        console.println("ATA disk: " + fmt.u64(disk.size_mib()) + " MiB (" + fmt.u64(disk.sector_count()) + " sectors)")
+        console.println("ATA disk: {disk.size_mib()} MiB ({disk.sector_count()} sectors)")
     } else {
         console.println("ATA disk: not detected")
     }
@@ -202,9 +197,7 @@ fn list_pci(): void {
     let n = pci.count()
     var i: u64 = 0
     while i < n {
-        console.println("  " + fmt.u64(pci.bus(i)) + ":" + fmt.u64(pci.slot(i)) + "." +
-            fmt.u64(pci.func(i)) + "  " + fmt.hex16(pci.vendor(i)) + ":" +
-            fmt.hex16(pci.device(i)) + "  " + pci.class_name(i))
+        console.println("  {pci.bus(i)}:{pci.slot(i)}.{pci.func(i)}  {fmt.hex16(pci.vendor(i))}:{fmt.hex16(pci.device(i))}  {pci.class_name(i)}")
         i += 1
     }
 }
@@ -240,11 +233,7 @@ fn run_shell(): void {
                 console.println("Orbis OS v0.8 (QBE + Limine + PMM + IRQ + generics + match)")
             }
             "fb" => {
-                console.print("Framebuffer: ")
-                console.print_u64(fb.width())
-                console.print("x")
-                console.print_u64(fb.height())
-                console.println("")
+                console.println("Framebuffer: {fb.width()}x{fb.height()}")
             }
             "gc" => {
                 print_gc_stats()
@@ -253,7 +242,7 @@ fn run_shell(): void {
                 print_mem_stats()
             }
             "uptime" => {
-                console.println("Uptime: " + fmt.u64(time.uptime_ms()) + " ms")
+                console.println("Uptime: {time.uptime_ms()} ms")
             }
             "date" => {
                 console.println(format_date())
@@ -262,9 +251,7 @@ fn run_shell(): void {
                 list_pci()
             }
             "ps" => {
-                console.println("Active tasks: " + fmt.u64(sched.task_count()) +
-                    ", current ID: " + fmt.u64(sched.current_id()) +
-                    ", context switches: " + fmt.u64(sched.switches()))
+                console.println("Active tasks: {sched.task_count()}, current ID: {sched.current_id()}, context switches: {sched.switches()}")
             }
             "disk" => {
                 print_disk_info()
