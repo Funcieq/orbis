@@ -1,0 +1,109 @@
+module vfs
+
+import str
+
+class FileSystem {
+    name: string
+    ctx: *u8
+    exists_fn: fn(*u8, string): bool
+    read_fn: fn(*u8, string): string
+    write_fn: fn(*u8, string, string): bool
+    remove_fn: fn(*u8, string): bool
+    list_fn: fn(*u8): List<string>
+
+    fn exists(self, path: string): bool {
+        let f = self.exists_fn
+        return f(self.ctx, path)
+    }
+
+    fn read(self, path: string): string {
+        let f = self.read_fn
+        return f(self.ctx, path)
+    }
+
+    fn write(self, path: string, content: string): bool {
+        let f = self.write_fn
+        return f(self.ctx, path, content)
+    }
+
+    fn remove(self, path: string): bool {
+        let f = self.remove_fn
+        return f(self.ctx, path)
+    }
+
+    fn list(self): List<string> {
+        let f = self.list_fn
+        return f(self.ctx)
+    }
+}
+
+fn new_fs(
+    name: string,
+    ctx: *u8,
+    exists_fn: fn(*u8, string): bool,
+    read_fn: fn(*u8, string): string,
+    write_fn: fn(*u8, string, string): bool,
+    remove_fn: fn(*u8, string): bool,
+    list_fn: fn(*u8): List<string>
+): FileSystem {
+    let fs = new FileSystem()
+    fs.name = name
+    fs.ctx = ctx
+    fs.exists_fn = exists_fn
+    fs.read_fn = read_fn
+    fs.write_fn = write_fn
+    fs.remove_fn = remove_fn
+    fs.list_fn = list_fn
+    return fs
+}
+
+class MountEntry {
+    prefix: string
+    fs: FileSystem
+}
+
+class MountTable {
+    entries: List<MountEntry>
+
+    fn init(self): void {
+        self.entries = new List<MountEntry>()
+    }
+
+    fn mount(self, prefix: string, fs: FileSystem): void {
+        let e = new MountEntry()
+        e.prefix = prefix
+        e.fs = fs
+        self.entries.push(e)
+    }
+
+    fn resolve(self, prefix: string): FileSystem {
+        let n = self.entries.len()
+        var i: u64 = 0
+        while i < n {
+            let e = self.entries.get(i)
+            if e.prefix == prefix {
+                return e.fs
+            }
+            i += 1
+        }
+        return null
+    }
+
+    fn count(self): u64 {
+        return self.entries.len()
+    }
+
+    fn prefix_at(self, idx: u64): string {
+        return self.entries.get(idx).prefix
+    }
+
+    fn fs_at(self, idx: u64): FileSystem {
+        return self.entries.get(idx).fs
+    }
+}
+
+fn new_mount_table(): MountTable {
+    let mt = new MountTable()
+    mt.init()
+    return mt
+}

@@ -1,6 +1,7 @@
 module fs
 
 import str
+import vfs
 
 class RamFile {
     name: string
@@ -102,6 +103,42 @@ class RamFS {
         }
         return str.len(self.files.get(idx).content)
     }
+}
+
+fn ram_exists_cb(ctx: *u8, path: string): bool {
+    let r = ctx as RamFS
+    return r.exists(path)
+}
+
+fn ram_read_cb(ctx: *u8, path: string): string {
+    let r = ctx as RamFS
+    return r.read(path)
+}
+
+fn ram_write_cb(ctx: *u8, path: string, content: string): bool {
+    let r = ctx as RamFS
+    return r.write(path, content)
+}
+
+fn ram_remove_cb(ctx: *u8, path: string): bool {
+    let r = ctx as RamFS
+    return r.remove(path)
+}
+
+fn ram_list_cb(ctx: *u8): List<string> {
+    let r = ctx as RamFS
+    let out = new List<string>()
+    let n = r.count()
+    var i: u64 = 0
+    while i < n {
+        out.push(r.name_at(i))
+        i += 1
+    }
+    return out
+}
+
+fn as_vfs(r: RamFS): FileSystem {
+    return vfs.new_fs("ramfs", r as *u8, ram_exists_cb, ram_read_cb, ram_write_cb, ram_remove_cb, ram_list_cb)
 }
 
 fn new_ramfs(): RamFS {
