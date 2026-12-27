@@ -7,6 +7,7 @@ import input
 import mem
 import serial
 import sys
+import time
 
 class Node {
     value: i32
@@ -82,7 +83,7 @@ fn run_shell(): void {
         if cmd == "" {
             // Ignore empty line
         } else if cmd == "help" {
-            console.println("Commands: help, ver, fb, mem, gc, clear, crash, halt")
+            console.println("Commands: help, ver, fb, mem, gc, uptime, clear, crash, halt")
         } else if cmd == "ver" {
             console.println("Orbis OS v0.6 (QBE + Limine + precise shadow-stack GC)")
         } else if cmd == "fb" {
@@ -95,6 +96,10 @@ fn run_shell(): void {
             print_gc_stats()
         } else if cmd == "mem" {
             print_mem_stats()
+        } else if cmd == "uptime" {
+            console.print("Uptime: ")
+            console.print_u64(time.uptime_ms())
+            console.println(" ms")
         } else if cmd == "clear" {
             console.clear()
             fb.fill_rect(0, 0, fb.width() as u32, 8, accent)
@@ -156,6 +161,11 @@ fn kmain(): void {
         serial.writeln("AUTO GC FAIL")
     }
     console.set_color(fg, bg)
+
+    time.sleep_ms(30)
+    serial.write("PIT IRQ0 uptime: ")
+    serial.write_u64(time.uptime_ms())
+    serial.write(" ms\n")
 
     run_shell()
 }
