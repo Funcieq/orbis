@@ -548,3 +548,33 @@ fn main(): void {
 		}
 	}
 }
+
+func TestForEachArrayAndList(t *testing.T) {
+	src := `
+module test
+@entry
+fn main(): void {
+	let nums = [1, 2, 3]
+	var sum: i32 = 0
+	for n in nums {
+		sum += n
+	}
+
+	let items = new List<i32>()
+	items.push(10)
+	for x in items {
+		sum += x
+	}
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"@foreach_cond.",
+		"@foreach_body.",
+		"@foreach_end.",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in for-each IR\nIR:\n%s", want, ir)
+		}
+	}
+}
