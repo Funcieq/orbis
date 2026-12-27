@@ -6,29 +6,29 @@ import (
 	"os"
 
 	"github.com/Funcieq/orbis/internal/codegen/qbe"
-	"github.com/Funcieq/orbis/internal/parser"
+	"github.com/Funcieq/orbis/internal/loader"
 	"github.com/Funcieq/orbis/internal/sema"
 )
 
 func main() {
 	outPath := flag.String("o", "", "output QBE IR (.ssa) file path")
+	stdDir := flag.String("I", "std", "stdlib/import search directory")
 	flag.Parse()
 
 	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: orbisc [-o output.ssa] <input.orb>")
+		fmt.Fprintln(os.Stderr, "usage: orbisc [-o output.ssa] [-I std] <input.orb>")
 		os.Exit(2)
 	}
 	inPath := flag.Arg(0)
 
-	src, err := os.ReadFile(inPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "orbisc: %v\n", err)
-		os.Exit(1)
+	var searchDirs []string
+	if *stdDir != "" {
+		searchDirs = append(searchDirs, *stdDir)
 	}
 
-	file, err := parser.Parse(string(src))
+	file, err := loader.Load(inPath, searchDirs)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "orbisc: parse error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "orbisc: %v\n", err)
 		os.Exit(1)
 	}
 

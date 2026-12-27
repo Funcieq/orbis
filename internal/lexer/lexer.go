@@ -19,6 +19,7 @@ const (
 
 	// Keywords
 	Module
+	Import
 	Fn
 	Struct
 	Class
@@ -70,6 +71,7 @@ const (
 
 var keywords = map[string]Kind{
 	"module":   Module,
+	"import":   Import,
 	"fn":       Fn,
 	"struct":   Struct,
 	"class":    Class,
@@ -95,6 +97,7 @@ var kindNames = map[Kind]string{
 	Int:       "INT",
 	String:    "STRING",
 	Module:    "module",
+	Import:    "import",
 	Fn:        "fn",
 	Struct:    "struct",
 	Class:     "class",

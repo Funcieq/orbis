@@ -67,6 +67,25 @@ func (p *Parser) parseFile() (*ast.File, error) {
 		p.skipSemicolons()
 	}
 
+	for p.cur().Kind == lexer.Import {
+		p.advance()
+		modName, err := p.expect(lexer.Ident)
+		if err != nil {
+			return nil, err
+		}
+		path := modName.Text
+		for p.cur().Kind == lexer.Dot {
+			p.advance()
+			part, err := p.expect(lexer.Ident)
+			if err != nil {
+				return nil, err
+			}
+			path += "/" + part.Text
+		}
+		file.Imports = append(file.Imports, path)
+		p.skipSemicolons()
+	}
+
 	for p.cur().Kind != lexer.EOF {
 		decl, err := p.parseDecl()
 		if err != nil {

@@ -4,8 +4,9 @@ import "github.com/Funcieq/orbis/internal/lexer"
 
 // File is a parsed Orbis source file.
 type File struct {
-	Module string
-	Decls  []Decl
+	Module  string
+	Imports []string
+	Decls   []Decl
 }
 
 // Attr represents an @attribute attached to a declaration.
