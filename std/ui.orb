@@ -50,8 +50,8 @@ class Button {
         if is_hovered {
             fill = self.hover_bg
         }
-        c.fill_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, fill)
-        c.draw_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, self.border)
+        c.fill_rounded_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, 6, fill)
+        c.draw_rounded_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, 6, self.border)
 
         let tw = c.measure_width(self.f, self.label, 1)
         let th = font.height(self.f)
@@ -108,18 +108,19 @@ class ProgressBar {
 
     @nogc
     fn draw(self, c: Canvas): void {
-        c.fill_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, self.track)
+        let rad = self.bounds.h / 2
+        c.fill_rounded_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, rad, self.track)
         if self.max_value > 0 && self.value > 0 {
             var fw = (self.value * (self.bounds.w as u64)) / self.max_value
             if fw > (self.bounds.w as u64) {
                 fw = self.bounds.w as u64
             }
-            if fw < 3 {
-                fw = 3
+            if fw < (self.bounds.h as u64) {
+                fw = self.bounds.h as u64
             }
-            c.fill_rect(self.bounds.x, self.bounds.y, fw as i32, self.bounds.h, self.fill)
+            c.fill_rounded_rect(self.bounds.x, self.bounds.y, fw as i32, self.bounds.h, rad, self.fill)
         }
-        c.draw_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, self.border)
+        c.draw_rounded_rect(self.bounds.x, self.bounds.y, self.bounds.w, self.bounds.h, rad, self.border)
     }
 }
 
