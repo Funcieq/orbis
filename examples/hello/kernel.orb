@@ -130,39 +130,49 @@ fn run_shell(): void {
 
         let cmd = input.read_line()
 
-        if cmd == "" {
-            // Ignore empty line
-        } else if cmd == "help" {
-            print_help()
-        } else if cmd == "ver" {
-            console.println("Orbis OS v0.7 (QBE + Limine + PMM + IRQ + precise GC)")
-        } else if cmd == "fb" {
-            console.print("Framebuffer: ")
-            console.print_u64(fb.width())
-            console.print("x")
-            console.print_u64(fb.height())
-            console.println("")
-        } else if cmd == "gc" {
-            print_gc_stats()
-        } else if cmd == "mem" {
-            print_mem_stats()
-        } else if cmd == "uptime" {
-            console.print("Uptime: ")
-            console.print_u64(time.uptime_ms())
-            console.println(" ms")
-        } else if cmd == "clear" {
-            console.clear()
-        } else if cmd == "crash" {
-            sys.test_div0()
-        } else if cmd == "halt" {
-            console.set_color(warn, bg)
-            console.println("Halting system.")
-            serial.writeln("System halted by user.")
-            return
-        } else {
-            console.set_color(warn, bg)
-            console.println("Unknown command: " + cmd)
-            console.set_color(fg, bg)
+        match cmd {
+            "" => {}
+            "help" => {
+                print_help()
+            }
+            "ver" => {
+                console.println("Orbis OS v0.8 (QBE + Limine + PMM + IRQ + generics + match)")
+            }
+            "fb" => {
+                console.print("Framebuffer: ")
+                console.print_u64(fb.width())
+                console.print("x")
+                console.print_u64(fb.height())
+                console.println("")
+            }
+            "gc" => {
+                print_gc_stats()
+            }
+            "mem" => {
+                print_mem_stats()
+            }
+            "uptime" => {
+                console.print("Uptime: ")
+                console.print_u64(time.uptime_ms())
+                console.println(" ms")
+            }
+            "clear" => {
+                console.clear()
+            }
+            "crash" => {
+                sys.test_div0()
+            }
+            "halt" => {
+                console.set_color(warn, bg)
+                console.println("Halting system.")
+                serial.writeln("System halted by user.")
+                return
+            }
+            _ => {
+                console.set_color(warn, bg)
+                console.println("Unknown command: " + cmd)
+                console.set_color(fg, bg)
+            }
         }
     }
 }
