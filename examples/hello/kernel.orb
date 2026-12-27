@@ -4,6 +4,7 @@ import console
 import disk
 import fb
 import fmt
+import font
 import fs
 import gc
 import input
@@ -332,6 +333,43 @@ fn run_shell(): void {
 }
 
 @nogc
+fn verify_psf_font(): void {
+    let page = mem.alloc_page()
+    if page == 0 {
+        serial.writeln("PSF FONT FAIL: oom")
+        return
+    }
+    let base = page + mem.hhdm_offset()
+    var i: u64 = 0
+    while i < 4096 {
+        let p = (base + i) as *u8
+        *p = 0 as u8
+        i += 1
+    }
+    // Minimal PSF2 header (32 bytes): 66 glyphs of 8x8 (enough for ASCII 'A' == 65).
+    let hdr = base as *u32
+    *hdr = 0x864AB572 as u32
+    *((base + 8) as *u32) = 32 as u32  // headersize
+    *((base + 16) as *u32) = 66 as u32 // length
+    *((base + 20) as *u32) = 8 as u32  // charsize
+    *((base + 24) as *u32) = 8 as u32  // height
+    *((base + 28) as *u32) = 8 as u32  // width
+    // Set row 0 of glyph 65 ('A') to 0x38 (bits 2,3,4 set).
+    *((base + 32 + 65 * 8) as *u8) = 0x38 as u8
+
+    let f = font.load_psf(base as *u8, (32 + 66 * 8) as u64, "test_psf2")
+    let ok = (f as u64) != 0 && font.width(f) == 8 && font.height(f) == 8 &&
+        font.pixel(f, 65 as u8, 2, 0) && !font.pixel(f, 65 as u8, 0, 0)
+    font.free(f)
+    mem.free_page(page)
+    if ok {
+        serial.writeln("PSF FONT OK (PSF2 8x8)")
+    } else {
+        serial.writeln("PSF FONT FAIL")
+    }
+}
+
+@nogc
 fn orb_kthread_worker(arg: *u8): i64 {
     let val = arg as u64
     return (val + 1) as i64
@@ -421,6 +459,7 @@ fn kmain(): void {
     sync.demo()
     sched.preempt_demo()
     sched.smp_demo()
+    verify_psf_font()
     let kt_id = kthread.spawn("orb_worker", orb_kthread_worker, 41 as *u8)
     var kt_code: i64 = 0
     if kthread.join(kt_id, &kt_code) && kt_code == 42 {
