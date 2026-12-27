@@ -40,6 +40,26 @@ void orbis_fb_clear(uint32_t rgb) {
     orbis_fb_fill_rect(0, 0, (uint32_t)active_fb->width, (uint32_t)active_fb->height, rgb);
 }
 
+void orbis_fb_blit(const uint32_t *src, uint32_t w, uint32_t h) {
+    if (!active_fb || active_fb->bpp != 32 || !active_fb->address || !src) {
+        return;
+    }
+    uint64_t fw = active_fb->width;
+    uint64_t fh = active_fb->height;
+    uint64_t pitch = active_fb->pitch;
+    uint8_t *base = (uint8_t *)active_fb->address;
+
+    uint64_t rows = (h < fh) ? h : fh;
+    uint64_t cols = (w < fw) ? w : fw;
+    for (uint64_t row = 0; row < rows; row++) {
+        uint32_t *dst_line = (uint32_t *)(base + row * pitch);
+        const uint32_t *src_line = src + row * w;
+        for (uint64_t col = 0; col < cols; col++) {
+            dst_line[col] = src_line[col];
+        }
+    }
+}
+
 void orbis_fb_scroll_up(uint32_t pixels, uint32_t bg_rgb) {
     if (!active_fb || active_fb->bpp != 32 || !active_fb->address) {
         return;

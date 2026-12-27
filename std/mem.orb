@@ -17,6 +17,10 @@ fn used_bytes(): u64
 fn alloc_page(): u64
 
 @nogc
+@extern("orbis_pmm_alloc_pages")
+fn alloc_pages(count: u64): u64
+
+@nogc
 @extern("orbis_pmm_free_page")
 fn free_page(phys: u64): void
 
