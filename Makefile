@@ -1,0 +1,91 @@
+ORBISC      := build/orbisc
+KERNEL_SRC  := examples/hello/kernel.orb
+KERNEL_SSA  := build/kernel.ssa
+KERNEL_ASM  := build/kernel.s
+KERNEL_OBJ  := build/kernel.o
+KERNEL_ELF  := build/kernel.elf
+ISO_FILE    := build/orbis.iso
+ISO_ROOT    := build/iso_root
+
+LIMINE_DIR  ?= /usr/share/limine
+
+CC          := gcc
+AS          := as
+LD          := ld
+QBE         := qbe
+XORRISO     := xorriso
+LIMINE_TOOL := limine
+QEMU        := qemu-system-x86_64
+
+RUNTIME_CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
+	-ffreestanding -fno-stack-protector -fno-stack-check -fno-lto \
+	-fno-PIC -mno-80387 -mno-mmx -mno-sse -mno-sse2 -mno-red-zone \
+	-mcmodel=kernel -Iruntime
+
+RUNTIME_SRCS := runtime/boot.c runtime/io.c runtime/gc.c
+RUNTIME_OBJS := $(patsubst runtime/%.c,build/rt_%.o,$(RUNTIME_SRCS))
+
+LDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 \
+	--gc-sections -T runtime/linker.ld
+
+.PHONY: all orbisc runtime iso run test test-gc clean
+
+all: iso
+
+build:
+	@mkdir -p build
+
+$(ORBISC): build $(shell find cmd internal -name '*.go' 2>/dev/null)
+	go build -o $(ORBISC) ./cmd/orbisc
+
+orbisc: $(ORBISC)
+
+build/rt_%.o: runtime/%.c runtime/gc.h runtime/io.h runtime/limine.h | build
+	$(CC) $(RUNTIME_CFLAGS) -c $< -o $@
+
+runtime: $(RUNTIME_OBJS)
+
+$(KERNEL_SSA): $(ORBISC) $(KERNEL_SRC) | build
+	./$(ORBISC) -o $(KERNEL_SSA) $(KERNEL_SRC)
+
+$(KERNEL_ASM): $(KERNEL_SSA) | build
+	$(QBE) -t amd64_sysv -o $(KERNEL_ASM) $(KERNEL_SSA)
+
+$(KERNEL_OBJ): $(KERNEL_ASM) | build
+	$(AS) --64 -o $(KERNEL_OBJ) $(KERNEL_ASM)
+
+$(KERNEL_ELF): $(KERNEL_OBJ) $(RUNTIME_OBJS) runtime/linker.ld | build
+	$(LD) $(LDFLAGS) -o $(KERNEL_ELF) $(RUNTIME_OBJS) $(KERNEL_OBJ)
+
+iso: $(KERNEL_ELF) tools/limine.conf
+	@rm -rf $(ISO_ROOT)
+	@mkdir -p $(ISO_ROOT)/boot/limine $(ISO_ROOT)/EFI/BOOT
+	cp -v $(KERNEL_ELF) $(ISO_ROOT)/boot/kernel.elf
+	cp -v tools/limine.conf $(ISO_ROOT)/boot/limine/limine.conf
+	cp -v $(LIMINE_DIR)/limine-bios.sys \
+		$(LIMINE_DIR)/limine-bios-cd.bin \
+		$(LIMINE_DIR)/limine-uefi-cd.bin \
+		$(ISO_ROOT)/boot/limine/
+	cp -v $(LIMINE_DIR)/BOOTX64.EFI $(ISO_ROOT)/EFI/BOOT/
+	cp -v $(LIMINE_DIR)/BOOTIA32.EFI $(ISO_ROOT)/EFI/BOOT/
+	$(XORRISO) -as mkisofs -R -r -J \
+		-b boot/limine/limine-bios-cd.bin \
+		-no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus \
+		-apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin \
+		-efi-boot-part --efi-boot-image --protective-msdos-label \
+		$(ISO_ROOT) -o $(ISO_FILE)
+	$(LIMINE_TOOL) bios-install $(ISO_FILE)
+
+run: iso
+	$(QEMU) -cdrom $(ISO_FILE) -serial stdio -display none -no-reboot
+
+test:
+	go test ./...
+
+test-gc: | build
+	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+		-Iruntime -DORBIS_HOST_TEST runtime/gc.c runtime/gc_test.c -o build/gc_test
+	./build/gc_test
+
+clean:
+	rm -rf build

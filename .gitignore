@@ -1,0 +1,11 @@
+# Build artifacts
+build/
+*.iso
+*.elf
+*.ssa
+*.s
+*.o
+orbisc
+
+# Optional local third-party checkouts
+third_party/
