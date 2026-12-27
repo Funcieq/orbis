@@ -76,8 +76,8 @@ static void zero_mem(uint8_t *dst, uint64_t n) {
     }
 }
 
-int orbis_elf_load(const void *data, uint64_t size, uint64_t *out_entry) {
-    if (!orbis_elf_validate(data, size) || !out_entry) {
+int orbis_elf_load_in(uint64_t cr3_phys, const void *data, uint64_t size, uint64_t *out_entry) {
+    if (!orbis_elf_validate(data, size) || !out_entry || cr3_phys == 0) {
         return 0;
     }
     const uint8_t *bytes = (const uint8_t *)data;
@@ -99,13 +99,13 @@ int orbis_elf_load(const void *data, uint64_t size, uint64_t *out_entry) {
         uint64_t page_end = (ph->p_vaddr + ph->p_memsz + ORBIS_PAGE_SIZE - 1) & ~(ORBIS_PAGE_SIZE - 1);
 
         for (uint64_t va = page_start; va < page_end; va += ORBIS_PAGE_SIZE) {
-            uint64_t phys = orbis_vmm_virt_to_phys(va);
+            uint64_t phys = orbis_vmm_virt_to_phys_in(cr3_phys, va);
             if (phys == 0) {
                 phys = orbis_pmm_alloc_page();
                 if (phys == 0) {
                     return 0;
                 }
-                if (!orbis_vmm_map(va, phys, ORBIS_VMM_USER | ORBIS_VMM_WRITE)) {
+                if (!orbis_vmm_map_in(cr3_phys, va, phys, ORBIS_VMM_USER | ORBIS_VMM_WRITE)) {
                     orbis_pmm_free_page(phys);
                     return 0;
                 }
@@ -116,7 +116,7 @@ int orbis_elf_load(const void *data, uint64_t size, uint64_t *out_entry) {
         /* Copy segment file bytes into the mapped user pages via HHDM. */
         for (uint64_t off = 0; off < ph->p_filesz; off++) {
             uint64_t va = ph->p_vaddr + off;
-            uint64_t phys = orbis_vmm_virt_to_phys(va);
+            uint64_t phys = orbis_vmm_virt_to_phys_in(cr3_phys, va);
             if (phys == 0) {
                 return 0;
             }
@@ -127,6 +127,10 @@ int orbis_elf_load(const void *data, uint64_t size, uint64_t *out_entry) {
 
     *out_entry = eh->e_entry;
     return 1;
+}
+
+int orbis_elf_load(const void *data, uint64_t size, uint64_t *out_entry) {
+    return orbis_elf_load_in(orbis_vmm_cr3(), data, size, out_entry);
 }
 
 void orbis_elf_unload(const void *data, uint64_t size) {

@@ -40,8 +40,77 @@ uint64_t orbis_vmm_cr3(void) {
     return kernel_root_phys;
 }
 
+uint64_t orbis_vmm_active_cr3(void) {
+    return read_cr3() & PAGE_ADDR_MASK;
+}
+
 uint64_t orbis_vmm_levels(void) {
     return vmm_levels;
+}
+
+void orbis_vmm_switch(uint64_t cr3_phys) {
+    if (cr3_phys == 0) {
+        return;
+    }
+    __asm__ volatile ("movq %0, %%cr3" : : "r"(cr3_phys & PAGE_ADDR_MASK) : "memory");
+}
+
+uint64_t orbis_vmm_create_space(void) {
+    if (kernel_root_phys == 0) {
+        return 0;
+    }
+    uint64_t new_phys = orbis_pmm_alloc_page();
+    if (new_phys == 0) {
+        return 0;
+    }
+    uint64_t *new_root = (uint64_t *)(new_phys + orbis_pmm_hhdm_offset());
+    uint64_t *kern_root = (uint64_t *)(kernel_root_phys + orbis_pmm_hhdm_offset());
+    for (uint64_t i = 0; i < 256; i++) {
+        new_root[i] = 0;
+    }
+    /* Share the kernel higher-half, HHDM, and framebuffer mappings. */
+    for (uint64_t i = 256; i < 512; i++) {
+        new_root[i] = kern_root[i];
+    }
+    return new_phys;
+}
+
+static void free_user_table(uint64_t table_phys, int level) {
+    uint64_t *table = (uint64_t *)(table_phys + orbis_pmm_hhdm_offset());
+    for (uint64_t i = 0; i < 512; i++) {
+        uint64_t entry = table[i];
+        if (!(entry & ORBIS_VMM_PRESENT)) {
+            continue;
+        }
+        uint64_t child_phys = entry & PAGE_ADDR_MASK;
+        if (level > 1 && !(entry & (1ULL << 7))) {
+            free_user_table(child_phys, level - 1);
+        } else if (level == 1) {
+            orbis_pmm_free_page(child_phys);
+        }
+        table[i] = 0;
+    }
+    orbis_pmm_free_page(table_phys);
+}
+
+void orbis_vmm_destroy_space(uint64_t cr3_phys) {
+    if (cr3_phys == 0 || cr3_phys == kernel_root_phys || cr3_phys == orbis_vmm_active_cr3()) {
+        return;
+    }
+    uint64_t *root = (uint64_t *)(cr3_phys + orbis_pmm_hhdm_offset());
+    int child_level = (vmm_levels == 5) ? 4 : 3;
+    /* Only reclaim the lower-half user entries; upper-half belongs to kernel. */
+    for (uint64_t i = 0; i < 256; i++) {
+        uint64_t entry = root[i];
+        if (!(entry & ORBIS_VMM_PRESENT)) {
+            continue;
+        }
+        if (!(entry & (1ULL << 7))) {
+            free_user_table(entry & PAGE_ADDR_MASK, child_level);
+        }
+        root[i] = 0;
+    }
+    orbis_pmm_free_page(cr3_phys);
 }
 
 static uint64_t *get_or_alloc_next(uint64_t *table, uint64_t index, int alloc, uint64_t extra_flags) {
@@ -69,8 +138,8 @@ static uint64_t *get_or_alloc_next(uint64_t *table, uint64_t index, int alloc, u
     return next_table;
 }
 
-static uint64_t *get_pml4(uint64_t virt, int alloc, uint64_t extra_flags) {
-    uint64_t *root = (uint64_t *)(kernel_root_phys + orbis_pmm_hhdm_offset());
+static uint64_t *get_pml4_in(uint64_t root_phys, uint64_t virt, int alloc, uint64_t extra_flags) {
+    uint64_t *root = (uint64_t *)(root_phys + orbis_pmm_hhdm_offset());
     if (vmm_levels == 5) {
         uint64_t pml5_i = (virt >> 48) & 0x1FFULL;
         return get_or_alloc_next(root, pml5_i, alloc, extra_flags);
@@ -78,8 +147,8 @@ static uint64_t *get_pml4(uint64_t virt, int alloc, uint64_t extra_flags) {
     return root;
 }
 
-int orbis_vmm_map(uint64_t virt, uint64_t phys, uint64_t flags) {
-    if (kernel_root_phys == 0) {
+int orbis_vmm_map_in(uint64_t cr3_phys, uint64_t virt, uint64_t phys, uint64_t flags) {
+    if (cr3_phys == 0) {
         return 0;
     }
     uint64_t pml4_i = (virt >> 39) & 0x1FFULL;
@@ -87,7 +156,7 @@ int orbis_vmm_map(uint64_t virt, uint64_t phys, uint64_t flags) {
     uint64_t pd_i   = (virt >> 21) & 0x1FFULL;
     uint64_t pt_i   = (virt >> 12) & 0x1FFULL;
 
-    uint64_t *pml4 = get_pml4(virt, 1, flags);
+    uint64_t *pml4 = get_pml4_in(cr3_phys, virt, 1, flags);
     if (!pml4) {
         return 0;
     }
@@ -105,8 +174,14 @@ int orbis_vmm_map(uint64_t virt, uint64_t phys, uint64_t flags) {
     }
 
     pt[pt_i] = (phys & PAGE_ADDR_MASK) | flags | ORBIS_VMM_PRESENT;
-    invlpg(virt);
+    if (cr3_phys == orbis_vmm_active_cr3()) {
+        invlpg(virt);
+    }
     return 1;
+}
+
+int orbis_vmm_map(uint64_t virt, uint64_t phys, uint64_t flags) {
+    return orbis_vmm_map_in(kernel_root_phys, virt, phys, flags);
 }
 
 void orbis_vmm_unmap(uint64_t virt) {
@@ -118,7 +193,7 @@ void orbis_vmm_unmap(uint64_t virt) {
     uint64_t pd_i   = (virt >> 21) & 0x1FFULL;
     uint64_t pt_i   = (virt >> 12) & 0x1FFULL;
 
-    uint64_t *pml4 = get_pml4(virt, 0, 0);
+    uint64_t *pml4 = get_pml4_in(kernel_root_phys, virt, 0, 0);
     if (!pml4) {
         return;
     }
@@ -138,8 +213,8 @@ void orbis_vmm_unmap(uint64_t virt) {
     invlpg(virt);
 }
 
-uint64_t orbis_vmm_virt_to_phys(uint64_t virt) {
-    if (kernel_root_phys == 0) {
+uint64_t orbis_vmm_virt_to_phys_in(uint64_t cr3_phys, uint64_t virt) {
+    if (cr3_phys == 0) {
         return 0;
     }
     uint64_t pml4_i = (virt >> 39) & 0x1FFULL;
@@ -148,7 +223,7 @@ uint64_t orbis_vmm_virt_to_phys(uint64_t virt) {
     uint64_t pt_i   = (virt >> 12) & 0x1FFULL;
     uint64_t offset = virt & 0xFFFULL;
 
-    uint64_t *pml4 = get_pml4(virt, 0, 0);
+    uint64_t *pml4 = get_pml4_in(cr3_phys, virt, 0, 0);
     if (!pml4) {
         return 0;
     }
@@ -168,4 +243,8 @@ uint64_t orbis_vmm_virt_to_phys(uint64_t virt) {
         return 0;
     }
     return (pt[pt_i] & PAGE_ADDR_MASK) | offset;
+}
+
+uint64_t orbis_vmm_virt_to_phys(uint64_t virt) {
+    return orbis_vmm_virt_to_phys_in(kernel_root_phys, virt);
 }
