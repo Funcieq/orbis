@@ -168,6 +168,20 @@ static void draw_glyph(uint32_t px, uint32_t py, char c) {
 }
 
 void orbis_console_putc(char c) {
+    if (c == '\b') {
+        if (con_col > 0) {
+            con_col--;
+        } else if (con_row > 0) {
+            con_row--;
+            con_col = max_cols() - 1;
+        } else {
+            return;
+        }
+        uint32_t px = PAD_X + con_col * GLYPH_W;
+        uint32_t py = PAD_Y + con_row * GLYPH_H;
+        orbis_fb_fill_rect(px, py, GLYPH_W, GLYPH_H, con_bg);
+        return;
+    }
     if (c == '\n') {
         con_col = 0;
         con_row++;
