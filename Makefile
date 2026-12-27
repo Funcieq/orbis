@@ -22,7 +22,7 @@ RUNTIME_CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-fno-PIC -mno-80387 -mno-mmx -mno-sse -mno-sse2 -mno-red-zone \
 	-mcmodel=kernel -Iruntime
 
-RUNTIME_SRCS := runtime/boot.c runtime/io.c runtime/fb.c runtime/gc.c
+RUNTIME_SRCS := runtime/boot.c runtime/io.c runtime/fb.c runtime/console.c runtime/gc.c
 RUNTIME_OBJS := $(patsubst runtime/%.c,build/rt_%.o,$(RUNTIME_SRCS))
 
 LDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 \
@@ -40,7 +40,7 @@ $(ORBISC): build $(shell find cmd internal -name '*.go' 2>/dev/null)
 
 orbisc: $(ORBISC)
 
-build/rt_%.o: runtime/%.c runtime/gc.h runtime/io.h runtime/fb.h runtime/limine.h | build
+build/rt_%.o: runtime/%.c runtime/gc.h runtime/io.h runtime/fb.h runtime/console.h runtime/limine.h | build
 	$(CC) $(RUNTIME_CFLAGS) -c $< -o $@
 
 runtime: $(RUNTIME_OBJS)
