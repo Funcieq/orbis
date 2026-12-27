@@ -3,6 +3,7 @@
 #include "fb.h"
 #include "io.h"
 #include "keyboard.h"
+#include "mouse.h"
 #include "pmm.h"
 #include "sched.h"
 #include "vmm.h"
@@ -95,6 +96,7 @@ extern void orbis_load_tss(uint16_t selector);
 extern int orbis_enter_usermode(uint64_t entry_rip, uint64_t user_rsp);
 extern void orbis_usermode_return(int code);
 extern uint64_t orbis_read_cr2(void);
+extern void isr_stub_44(void);
 extern void isr_stub_128(void);
 extern void *isr_stub_table[34];
 
@@ -168,9 +170,9 @@ static void pic_remap(void) {
     port_outb(PIC2_DATA, 0x02);
     port_outb(PIC1_DATA, 0x01);
     port_outb(PIC2_DATA, 0x01);
-    /* Unmask only IRQ0 (PIT timer) and IRQ1 (PS/2 keyboard). */
-    port_outb(PIC1_DATA, 0xFC);
-    port_outb(PIC2_DATA, 0xFF);
+    /* Unmask IRQ0 (PIT), IRQ1 (keyboard), IRQ2 (cascade), and IRQ12 (PS/2 mouse). */
+    port_outb(PIC1_DATA, 0xF8);
+    port_outb(PIC2_DATA, 0xEF);
 }
 
 static void pit_init(uint32_t hz) {
@@ -243,6 +245,8 @@ void orbis_interrupts_init(void) {
     for (uint8_t i = 0; i < 34; i++) {
         idt_set_gate(i, (uint64_t)isr_stub_table[i], 0x8E);
     }
+    /* Slave PIC IRQ12 (PS/2 mouse) -> vector 44. */
+    idt_set_gate(44, (uint64_t)isr_stub_44, 0x8E);
     /* Syscall gate: vector 0x80 with DPL=3 so ring 3 code can invoke it. */
     idt_set_gate(0x80, (uint64_t)isr_stub_128, 0xEE);
 
@@ -289,6 +293,11 @@ void orbis_isr_dispatch(InterruptFrame *frame) {
     if (frame->vector == 33) {
         orbis_kbd_handle_irq();
         pic_send_eoi(1);
+        return;
+    }
+    if (frame->vector == 44) {
+        orbis_mouse_handle_irq();
+        pic_send_eoi(12);
         return;
     }
     if (frame->vector == 0x80) {

@@ -5,6 +5,7 @@
 #include "interrupts.h"
 #include "io.h"
 #include "limine.h"
+#include "mouse.h"
 #include "pmm.h"
 #include "sched.h"
 #include "smp.h"
@@ -88,6 +89,7 @@ void _start(void) {
 
     if (fb_request.response && fb_request.response->framebuffer_count > 0) {
         orbis_fb_init(fb_request.response->framebuffers[0]);
+        orbis_mouse_init((int32_t)orbis_fb_width(), (int32_t)orbis_fb_height());
     }
 
     if (!hhdm_request.response) {
