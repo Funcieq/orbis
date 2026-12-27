@@ -2,6 +2,7 @@ module nova_os
 
 import console
 import disk
+import fat32
 import fb
 import fmt
 import fs
@@ -262,6 +263,14 @@ fn show_help(): void {
     console.set_color(dim, bg)
     console.println("pure-Orbis RamFS file commands")
     console.set_color(accent, bg)
+    console.print("  fatls    ")
+    console.set_color(dim, bg)
+    console.println("list files on FAT32 ATA disk")
+    console.set_color(accent, bg)
+    console.print("  fatcat   ")
+    console.set_color(dim, bg)
+    console.println("read a file from FAT32 ATA disk")
+    console.set_color(accent, bg)
     console.print("  clear    ")
     console.set_color(dim, bg)
     console.println("redraw desktop banner")
@@ -325,7 +334,17 @@ fn kmain(): void {
     rfs.write("about.txt", "NovaOS 1.0 - written entirely in Orbis (.orb).\nUses pure-Orbis RTC, PCI, ATA PIO, ELF64, and RamFS.")
     rfs.write("notes.txt", "Try running: info, sysmon, gfx, lspci, cat about.txt")
 
+    let f32 = fat32.mount()
     show_banner()
+    if f32.mounted {
+        let entries = f32.list_root()
+        serial.writeln("FAT32 OK (mounted, files={entries.len()})")
+        if entries.len() > 0 {
+            let first = entries.get(0)
+            let content = f32.read_file(first)
+            serial.writeln("FAT32 FILE {first}: {content}")
+        }
+    }
     serial.writeln("NOVAOS BOOT OK")
 
     while true {
@@ -345,6 +364,20 @@ fn kmain(): void {
             "lspci" => { list_pci() }
             "date" => { console.println(format_date()) }
             "ls" => { list_files(rfs) }
+            "fatls" => {
+                if !f32.mounted {
+                    console.println("FAT32: not mounted")
+                } else {
+                    let entries = f32.list_root()
+                    if entries.len() == 0 {
+                        console.println("  (empty)")
+                    } else {
+                        for name in entries {
+                            console.println("  {name}")
+                        }
+                    }
+                }
+            }
             "clear" => { show_banner() }
             "halt" => {
                 console.set_color(warn, bg)
@@ -367,6 +400,13 @@ fn kmain(): void {
                         console.println(rfs.read(name))
                     } else {
                         console.println("File not found: {name}")
+                    }
+                } else if str.starts_with(cmd, "fatcat ") {
+                    let name = str.substr(cmd, 7, str.len(cmd) - 7)
+                    if !f32.mounted {
+                        console.println("FAT32: not mounted")
+                    } else {
+                        console.println(f32.read_file(name))
                     }
                 } else if str.starts_with(cmd, "rm ") {
                     let name = str.substr(cmd, 3, str.len(cmd) - 3)
