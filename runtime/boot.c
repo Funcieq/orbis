@@ -1,5 +1,6 @@
 #include <stddef.h>
 
+#include "ata.h"
 #include "fb.h"
 #include "gc.h"
 #include "interrupts.h"
@@ -66,6 +67,7 @@ void _start(void) {
     orbis_sched_init();
     orbis_fs_init();
     orbis_pci_init();
+    orbis_ata_init();
     __asm__ volatile ("sti");
     kmain();
     orbis_halt();
