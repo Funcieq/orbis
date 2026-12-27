@@ -1,0 +1,13 @@
+#ifndef ORBIS_IO_H
+#define ORBIS_IO_H
+
+#include <stdint.h>
+
+void orbis_serial_init(void);
+void orbis_serial_putc(char c);
+void orbis_serial_write(const char *s);
+void orbis_serial_write_u64(uint64_t val);
+void orbis_panic(const char *msg);
+void orbis_halt(void);
+
+#endif /* ORBIS_IO_H */

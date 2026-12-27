@@ -1,0 +1,38 @@
+#ifndef ORBIS_GC_H
+#define ORBIS_GC_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* Descriptor emitted by orbisc for each class type. */
+typedef struct GcTypeInfo {
+    const char *name;
+    uint64_t size;
+    uint64_t ptr_count;
+    const uint64_t *ptr_offsets;
+} GcTypeInfo;
+
+/* Header placed immediately before each GC-managed object payload. */
+typedef struct GcHeader {
+    struct GcHeader *next;      /* Linked list of all allocated objects */
+    const GcTypeInfo *type;     /* Precise pointer map descriptor */
+    uint64_t size;              /* Payload size in bytes */
+    uint64_t flags;             /* Bit 0: marked, Bit 1: free */
+} GcHeader;
+
+/* Shadow-stack frame emitted in non-@nogc functions with class locals. */
+typedef struct GcFrame {
+    struct GcFrame *prev;
+    uint64_t count;
+    void *slots[];
+} GcFrame;
+
+extern GcFrame *orbis_gc_top;
+
+void orbis_gc_init(void);
+void *orbis_gc_alloc(uint64_t size, const GcTypeInfo *type);
+void orbis_gc_collect(void);
+uint64_t orbis_gc_live_bytes(void);
+uint64_t orbis_gc_live_objects(void);
+
+#endif /* ORBIS_GC_H */
