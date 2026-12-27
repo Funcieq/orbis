@@ -2,6 +2,7 @@
 
 #include "fb.h"
 #include "gc.h"
+#include "interrupts.h"
 #include "io.h"
 #include "limine.h"
 
@@ -25,6 +26,7 @@ extern void kmain(void);
 
 void _start(void) {
     orbis_serial_init();
+    orbis_interrupts_init();
 
     if (!LIMINE_BASE_REVISION_SUPPORTED) {
         orbis_panic("unsupported Limine base revision");

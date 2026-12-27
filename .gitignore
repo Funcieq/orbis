@@ -3,7 +3,6 @@ build/
 *.iso
 *.elf
 *.ssa
-*.s
 *.o
 /orbisc
 
