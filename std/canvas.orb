@@ -71,6 +71,94 @@ class Canvas {
     }
 
     @nogc
+    fn fill_gradient_v(self, x: i32, y: i32, w: i32, h: i32, top_rgb: u32, bot_rgb: u32): void {
+        if w <= 0 || h <= 0 {
+            return
+        }
+        let r1 = ((top_rgb >> 16) & (0xFF as u32)) as i32
+        let g1 = ((top_rgb >> 8) & (0xFF as u32)) as i32
+        let b1 = (top_rgb & (0xFF as u32)) as i32
+        let r2 = ((bot_rgb >> 16) & (0xFF as u32)) as i32
+        let g2 = ((bot_rgb >> 8) & (0xFF as u32)) as i32
+        let b2 = (bot_rgb & (0xFF as u32)) as i32
+
+        var denom = h - 1
+        if denom <= 0 {
+            denom = 1
+        }
+        var row = 0
+        while row < h {
+            let r = (r1 + ((r2 - r1) * row) / denom) as u32
+            let g = (g1 + ((g2 - g1) * row) / denom) as u32
+            let b = (b1 + ((b2 - b1) * row) / denom) as u32
+            self.fill_rect(x, y + row, w, 1, fb.rgb(r, g, b))
+            row += 1
+        }
+    }
+
+    @nogc
+    fn fill_rounded_rect(self, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32): void {
+        if w <= 0 || h <= 0 {
+            return
+        }
+        var rad = r
+        if rad * 2 > w { rad = w / 2 }
+        if rad * 2 > h { rad = h / 2 }
+        if rad <= 0 {
+            self.fill_rect(x, y, w, h, color)
+            return
+        }
+        // Center body and horizontal/vertical bars
+        self.fill_rect(x + rad, y, w - rad * 2, h, color)
+        self.fill_rect(x, y + rad, rad, h - rad * 2, color)
+        self.fill_rect(x + w - rad, y + rad, rad, h - rad * 2, color)
+        // Four rounded corners
+        self.fill_circle(x + rad, y + rad, rad, color)
+        self.fill_circle(x + w - rad - 1, y + rad, rad, color)
+        self.fill_circle(x + rad, y + h - rad - 1, rad, color)
+        self.fill_circle(x + w - rad - 1, y + h - rad - 1, rad, color)
+    }
+
+    @nogc
+    fn draw_rounded_rect(self, x: i32, y: i32, w: i32, h: i32, r: i32, color: u32): void {
+        if w <= 0 || h <= 0 {
+            return
+        }
+        var rad = r
+        if rad * 2 > w { rad = w / 2 }
+        if rad * 2 > h { rad = h / 2 }
+        if rad <= 0 {
+            self.draw_rect(x, y, w, h, color)
+            return
+        }
+        self.fill_rect(x + rad, y, w - rad * 2, 1, color)
+        self.fill_rect(x + rad, y + h - 1, w - rad * 2, 1, color)
+        self.fill_rect(x, y + rad, 1, h - rad * 2, color)
+        self.fill_rect(x + w - 1, y + rad, 1, h - rad * 2, color)
+        // Corner quarter arcs via midpoint circle
+        var cx = rad
+        var cy = 0
+        var err = 1 - cx
+        while cx >= cy {
+            self.set_pixel(x + rad - cx, y + rad - cy, color)
+            self.set_pixel(x + rad - cy, y + rad - cx, color)
+            self.set_pixel(x + w - rad - 1 + cx, y + rad - cy, color)
+            self.set_pixel(x + w - rad - 1 + cy, y + rad - cx, color)
+            self.set_pixel(x + rad - cx, y + h - rad - 1 + cy, color)
+            self.set_pixel(x + rad - cy, y + h - rad - 1 + cx, color)
+            self.set_pixel(x + w - rad - 1 + cx, y + h - rad - 1 + cy, color)
+            self.set_pixel(x + w - rad - 1 + cy, y + h - rad - 1 + cx, color)
+            cy += 1
+            if err < 0 {
+                err += 2 * cy + 1
+            } else {
+                cx -= 1
+                err += 2 * (cy - cx + 1)
+            }
+        }
+    }
+
+    @nogc
     fn draw_line(self, x0: i32, y0: i32, x1: i32, y1: i32, color: u32): void {
         var cx = x0
         var cy = y0
@@ -147,17 +235,20 @@ class Canvas {
 
     @nogc
     fn draw_window(self, x: i32, y: i32, w: i32, h: i32, title_h: i32, bg: u32, bar: u32, border: u32): void {
-        // Subtle drop shadow
-        self.fill_rect(x + 4, y + 4, w, h, fb.rgb(8, 12, 22))
-        // Body and title bar
-        self.fill_rect(x, y, w, h, bg)
-        self.fill_rect(x, y, w, title_h, bar)
-        self.draw_rect(x, y, w, h, border)
+        // Soft multi-layer rounded drop shadow
+        self.fill_rounded_rect(x + 6, y + 8, w, h, 14, fb.rgb(6, 10, 20))
+        self.fill_rounded_rect(x + 3, y + 4, w, h, 13, fb.rgb(10, 15, 28))
+        // Rounded body and sleek title bar
+        self.fill_rounded_rect(x, y, w, h, 12, bg)
+        self.fill_rounded_rect(x, y, w, title_h + 6, 12, bar)
+        self.fill_rect(x, y + title_h - 1, w, 8, bg)
+        self.fill_rect(x + 1, y + title_h - 1, w - 2, 1, fb.rgb(51, 65, 85))
+        self.draw_rounded_rect(x, y, w, h, 12, border)
         // Window control dots
         let cy = y + (title_h / 2)
-        self.fill_circle(x + 14, cy, 4, fb.rgb(248, 113, 113))
-        self.fill_circle(x + 28, cy, 4, fb.rgb(250, 204, 21))
-        self.fill_circle(x + 42, cy, 4, fb.rgb(74, 222, 128))
+        self.fill_circle(x + 18, cy, 5, fb.rgb(248, 113, 113))
+        self.fill_circle(x + 34, cy, 5, fb.rgb(250, 204, 21))
+        self.fill_circle(x + 50, cy, 5, fb.rgb(74, 222, 128))
     }
 
     @nogc
