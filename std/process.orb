@@ -1,0 +1,46 @@
+module process
+
+import elf
+import mem
+import mod
+import sys
+import vmm
+
+fn run_bytes(data: *u8, size: u64): Result<i32, string> {
+    if !elf.validate(data, size) {
+        return Err("invalid ELF64 x86_64 image")
+    }
+
+    var entry_addr: u64 = 0
+    if !elf.load(data, size, &entry_addr) {
+        return Err("failed to map ELF64 segments")
+    }
+
+    let stack_phys = mem.alloc_page()
+    if stack_phys == 0 {
+        elf.unload(data, size)
+        return Err("out of memory for user stack")
+    }
+
+    let stack_va: u64 = 0x0000000000800000
+    if !vmm.map(stack_va, stack_phys, vmm.flag_write() | vmm.flag_user()) {
+        mem.free_page(stack_phys)
+        elf.unload(data, size)
+        return Err("failed to map user stack")
+    }
+
+    let rc = sys.enter_usermode(entry_addr, stack_va + 4096)
+
+    vmm.unmap(stack_va)
+    mem.free_page(stack_phys)
+    elf.unload(data, size)
+
+    return Ok(rc)
+}
+
+fn run_module(idx: u64): Result<i32, string> {
+    if idx >= mod.count() {
+        return Err("boot module not found")
+    }
+    return run_bytes(mod.addr(idx), mod.size(idx))
+}

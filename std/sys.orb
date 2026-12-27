@@ -11,3 +11,11 @@ fn usermode_demo(): void
 @nogc
 @extern("orbis_enter_usermode")
 fn enter_usermode(entry_rip: u64, user_rsp: u64): i32
+
+@nogc
+@extern("orbis_usermode_return")
+fn exit_usermode(code: i32): void
+
+@nogc
+@extern("orbis_print_cstr")
+fn print_cstr(addr: u64): void
