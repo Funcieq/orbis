@@ -11,6 +11,7 @@
 #include "ramfs.h"
 #include "rtc.h"
 #include "sched.h"
+#include "smp.h"
 #include "vmm.h"
 
 __attribute__((used, section(".limine_requests")))
@@ -42,6 +43,14 @@ static volatile struct limine_module_request module_request = {
     .id = LIMINE_MODULE_REQUEST_ID,
     .revision = 0,
     .response = NULL,
+};
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_mp_request mp_request = {
+    .id = LIMINE_MP_REQUEST_ID,
+    .revision = 0,
+    .response = NULL,
+    .flags = 0,
 };
 
 uint64_t orbis_mod_count(void) {
@@ -93,6 +102,7 @@ void _start(void) {
 
     orbis_gc_init();
     orbis_sched_init();
+    orbis_smp_init(mp_request.response);
     orbis_fs_init();
     orbis_pci_init();
     orbis_ata_init();

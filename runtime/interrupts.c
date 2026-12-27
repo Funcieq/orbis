@@ -252,6 +252,20 @@ void orbis_interrupts_init(void) {
     orbis_load_idt(&idtr);
 }
 
+void orbis_interrupts_init_ap(void) {
+    struct gdt_ptr gdtr = {
+        .limit = (uint16_t)(sizeof(gdt) - 1),
+        .base = (uint64_t)&gdt[0],
+    };
+    orbis_load_gdt(&gdtr);
+
+    struct idt_ptr idtr = {
+        .limit = (uint16_t)(sizeof(idt) - 1),
+        .base = (uint64_t)&idt[0],
+    };
+    orbis_load_idt(&idtr);
+}
+
 static void print_reg(const char *name, uint64_t val) {
     orbis_serial_write(name);
     orbis_serial_write_hex64(val);

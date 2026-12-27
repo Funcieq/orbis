@@ -138,4 +138,34 @@ struct limine_module_request {
     void *internal_modules;
 };
 
+#define LIMINE_MP_REQUEST_ID \
+    { LIMINE_COMMON_MAGIC, 0x95a67b819a1b857eULL, 0xa0b61b723b6a73e0ULL }
+
+struct limine_mp_info;
+
+typedef void (*limine_goto_address)(struct limine_mp_info *);
+
+struct limine_mp_info {
+    uint32_t processor_id;
+    uint32_t lapic_id;
+    uint64_t reserved;
+    limine_goto_address goto_address;
+    uint64_t extra_argument;
+};
+
+struct limine_mp_response {
+    uint64_t revision;
+    uint32_t flags;
+    uint32_t bsp_lapic_id;
+    uint64_t cpu_count;
+    struct limine_mp_info **cpus;
+};
+
+struct limine_mp_request {
+    uint64_t id[4];
+    uint64_t revision;
+    struct limine_mp_response *response;
+    uint64_t flags;
+};
+
 #endif /* ORBIS_LIMINE_H */
