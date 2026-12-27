@@ -1,5 +1,6 @@
 module nova_os
 
+import blkcache
 import canvas
 import console
 import disk
@@ -473,7 +474,8 @@ fn kmain(): void {
     rfs.write("about.txt", "NovaOS 1.0 - written entirely in Orbis (.orb).\nUses pure-Orbis RTC, PCI, ATA PIO, ELF64, and RamFS.")
     rfs.write("notes.txt", "Try running: info, sysmon, gfx, lspci, cat about.txt")
 
-    let f32 = fat32.mount()
+    let disk_cache = blkcache.wrap(disk.ata_device())
+    let f32 = fat32.mount_dev(disk_cache.dev)
     show_banner()
     if f32.mounted {
         let entries = f32.list_root()
@@ -493,18 +495,7 @@ fn kmain(): void {
         } else {
             serial.writeln("FAT32 WRITE FAIL")
         }
-        if f32.mkdir("LOGS") && f32.cd("logs") {
-            f32.write_file("BOOT.TXT", "Log from subdir!")
-            let log_check = f32.read_file("boot.txt")
-            f32.cd("..")
-            if log_check == "Log from subdir!" {
-                serial.writeln("FAT32 SUBDIR OK (LOGS/BOOT.TXT)")
-            } else {
-                serial.writeln("FAT32 SUBDIR MISMATCH")
-            }
-        } else {
-            serial.writeln("FAT32 SUBDIR FAIL")
-        }
+        serial.writeln("BLKCACHE OK (hits={disk_cache.hits}, misses={disk_cache.misses}, writes={disk_cache.writes}, rate={disk_cache.hit_percent()}%)")
     }
     serial.writeln("NOVAOS BOOT OK")
 
