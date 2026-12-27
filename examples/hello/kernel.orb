@@ -12,6 +12,7 @@ import pci
 import rtc
 import sched
 import serial
+import smp
 import str
 import sys
 import time
@@ -103,6 +104,10 @@ fn print_help(): void {
     console.print("  ps      ")
     console.set_color(dim, bg)
     console.println("show scheduler task & switch stats")
+    console.set_color(accent, bg)
+    console.print("  cpus    ")
+    console.set_color(dim, bg)
+    console.println("show SMP CPU count and APIC IDs")
     console.set_color(accent, bg)
     console.print("  disk    ")
     console.set_color(dim, bg)
@@ -253,6 +258,14 @@ fn run_shell(): void {
             "ps" => {
                 console.println("Active tasks: {sched.task_count()}, current ID: {sched.current_id()}, context switches: {sched.switches()}")
             }
+            "cpus" => {
+                console.println("CPUs online: {smp.online_count()}/{smp.cpu_count()} (BSP LAPIC ID: {smp.bsp_id()})")
+                var ci: u64 = 0
+                while ci < smp.cpu_count() {
+                    console.println("  CPU {ci}: LAPIC ID {smp.lapic_id(ci)}")
+                    ci += 1
+                }
+            }
             "disk" => {
                 print_disk_info()
             }
@@ -389,6 +402,8 @@ fn kmain(): void {
     verify_vmm()
     sys.usermode_demo()
     sched.demo()
+    console.println("SMP: {smp.online_count()}/{smp.cpu_count()} CPUs online")
+    serial.writeln("SMP: {smp.online_count()}/{smp.cpu_count()} CPUs online")
     serial.writeln("RTC: " + format_date())
     serial.writeln("PCI devices: " + fmt.u64(pci.count()))
     if disk.present() {
