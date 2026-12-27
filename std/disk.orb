@@ -1,22 +1,159 @@
 module disk
 
-@nogc
-@extern("orbis_ata_present")
-fn present(): bool
+import port
 
 @nogc
-@extern("orbis_ata_sector_count")
-fn sector_count(): u64
+fn delay_400ns(): void {
+    var i: u64 = 0
+    while i < 4 {
+        let _ = port.inb(0x3F6 as u16)
+        i += 1
+    }
+}
 
 @nogc
-@extern("orbis_ata_read_sector")
-fn read_sector(lba: u32, buf: *u8): bool
+fn wait_not_busy(): bool {
+    var i: u64 = 0
+    while i < 100000 {
+        let st = port.inb(0x1F7 as u16) as u64
+        if st == 0 || st == 0xFF {
+            return false
+        }
+        if (st & 0x80) == 0 {
+            return true
+        }
+        i += 1
+    }
+    return false
+}
 
 @nogc
-@extern("orbis_ata_write_sector")
-fn write_sector(lba: u32, buf: *u8): bool
+fn wait_drq(): bool {
+    var i: u64 = 0
+    while i < 100000 {
+        let st = port.inb(0x1F7 as u16) as u64
+        if (st & 0x21) != 0 {
+            return false
+        }
+        if (st & 0x80) == 0 && (st & 0x08) != 0 {
+            return true
+        }
+        i += 1
+    }
+    return false
+}
+
+@nogc
+fn sector_count(): u64 {
+    let init_st = port.inb(0x1F7 as u16) as u64
+    if init_st == 0xFF {
+        return 0
+    }
+
+    port.outb(0x1F6 as u16, 0xA0 as u8)
+    delay_400ns()
+    port.outb(0x1F2 as u16, 0 as u8)
+    port.outb(0x1F3 as u16, 0 as u8)
+    port.outb(0x1F4 as u16, 0 as u8)
+    port.outb(0x1F5 as u16, 0 as u8)
+    port.outb(0x1F7 as u16, 0xEC as u8)
+    delay_400ns()
+
+    let st = port.inb(0x1F7 as u16) as u64
+    if st == 0 {
+        return 0
+    }
+    if !wait_not_busy() {
+        return 0
+    }
+    if (port.inb(0x1F4 as u16) as u64) != 0 || (port.inb(0x1F5 as u16) as u64) != 0 {
+        return 0
+    }
+    if !wait_drq() {
+        return 0
+    }
+
+    var lo: u64 = 0
+    var hi: u64 = 0
+    var i: u64 = 0
+    while i < 256 {
+        let w = port.inw(0x1F0 as u16) as u64
+        if i == 60 {
+            lo = w
+        } else if i == 61 {
+            hi = w
+        }
+        i += 1
+    }
+    return lo | (hi << 16)
+}
+
+@nogc
+fn present(): bool {
+    return sector_count() > 0
+}
 
 @nogc
 fn size_mib(): u64 {
     return (sector_count() * 512) / (1024 * 1024)
+}
+
+@nogc
+fn read_sector(lba: u64, buf: *u8): bool {
+    if (buf as u64) == 0 || lba >= sector_count() {
+        return false
+    }
+    if !wait_not_busy() {
+        return false
+    }
+    port.outb(0x1F6 as u16, (0xE0 | ((lba >> 24) & 0x0F)) as u8)
+    port.outb(0x1F2 as u16, 1 as u8)
+    port.outb(0x1F3 as u16, (lba & 0xFF) as u8)
+    port.outb(0x1F4 as u16, ((lba >> 8) & 0xFF) as u8)
+    port.outb(0x1F5 as u16, ((lba >> 16) & 0xFF) as u8)
+    port.outb(0x1F7 as u16, 0x20 as u8)
+    delay_400ns()
+
+    if !wait_drq() {
+        return false
+    }
+    let wbuf = buf as u64
+    var i: u64 = 0
+    while i < 256 {
+        let w = port.inw(0x1F0 as u16)
+        let p = (wbuf + i * 2) as *u16;
+        *p = w
+        i += 1
+    }
+    return true
+}
+
+@nogc
+fn write_sector(lba: u64, buf: *u8): bool {
+    if (buf as u64) == 0 || lba >= sector_count() {
+        return false
+    }
+    if !wait_not_busy() {
+        return false
+    }
+    port.outb(0x1F6 as u16, (0xE0 | ((lba >> 24) & 0x0F)) as u8)
+    port.outb(0x1F2 as u16, 1 as u8)
+    port.outb(0x1F3 as u16, (lba & 0xFF) as u8)
+    port.outb(0x1F4 as u16, ((lba >> 8) & 0xFF) as u8)
+    port.outb(0x1F5 as u16, ((lba >> 16) & 0xFF) as u8)
+    port.outb(0x1F7 as u16, 0x30 as u8)
+    delay_400ns()
+
+    if !wait_drq() {
+        return false
+    }
+    let wbuf = buf as u64
+    var i: u64 = 0
+    while i < 256 {
+        let p = (wbuf + i * 2) as *u16
+        port.outw(0x1F0 as u16, *p)
+        i += 1
+    }
+    port.outb(0x1F7 as u16, 0xE7 as u8)
+    return wait_not_busy()
 }
