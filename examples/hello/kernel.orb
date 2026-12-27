@@ -7,6 +7,7 @@ import fs
 import gc
 import input
 import mem
+import pci
 import rtc
 import serial
 import str
@@ -98,6 +99,10 @@ fn print_help(): void {
     console.set_color(dim, bg)
     console.println("show UTC date and time (CMOS RTC)")
     console.set_color(accent, bg)
+    console.print("  lspci   ")
+    console.set_color(dim, bg)
+    console.println("list discovered PCI devices")
+    console.set_color(accent, bg)
     console.print("  echo    ")
     console.set_color(dim, bg)
     console.println("print text back to the console")
@@ -175,6 +180,16 @@ fn pad2(v: u64): string {
     return fmt.u64(v)
 }
 
+fn list_pci(): void {
+    let n = pci.count()
+    var i: u64 = 0
+    while i < n {
+        console.println("  " + fmt.u64(pci.bus(i)) + ":" + fmt.u64(pci.slot(i)) + "." +
+            fmt.u64(pci.func(i)) + "  " + pci.class_name(i))
+        i += 1
+    }
+}
+
 fn format_date(): string {
     return fmt.u64(rtc.year()) + "-" + pad2(rtc.month()) + "-" + pad2(rtc.day()) +
         " " + pad2(rtc.hour()) + ":" + pad2(rtc.minute()) + ":" + pad2(rtc.second()) + " UTC"
@@ -223,6 +238,9 @@ fn run_shell(): void {
             }
             "date" => {
                 console.println(format_date())
+            }
+            "lspci" => {
+                list_pci()
             }
             "ls" => {
                 list_files()
@@ -351,6 +369,7 @@ fn kmain(): void {
 
     verify_vmm()
     serial.writeln("RTC: " + format_date())
+    serial.writeln("PCI devices: " + fmt.u64(pci.count()))
 
     run_shell()
 }
