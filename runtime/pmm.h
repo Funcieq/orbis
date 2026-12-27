@@ -9,6 +9,7 @@
 
 void orbis_pmm_init(const struct limine_memmap_response *memmap, uint64_t hhdm_offset);
 uint64_t orbis_pmm_alloc_page(void);
+uint64_t orbis_pmm_alloc_pages(uint64_t count);
 void orbis_pmm_free_page(uint64_t phys);
 uint64_t orbis_pmm_total_bytes(void);
 uint64_t orbis_pmm_free_bytes(void);

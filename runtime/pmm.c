@@ -112,16 +112,31 @@ void orbis_pmm_init(const struct limine_memmap_response *memmap, uint64_t hhdm_o
 }
 
 uint64_t orbis_pmm_alloc_page(void) {
-    if (!pmm_bitmap || pmm_free_pages == 0) {
+    return orbis_pmm_alloc_pages(1);
+}
+
+uint64_t orbis_pmm_alloc_pages(uint64_t count) {
+    if (!pmm_bitmap || count == 0 || pmm_free_pages < count) {
         return 0;
     }
-    for (uint64_t i = 0; i < pmm_total_pages; i++) {
-        uint64_t p = (pmm_last_hint + i) % pmm_total_pages;
+    uint64_t run = 0;
+    uint64_t start = 0;
+    for (uint64_t p = 1; p < pmm_total_pages; p++) {
         if (!bitmap_test(p)) {
-            bitmap_set(p);
-            pmm_free_pages--;
-            pmm_last_hint = (p + 1) % pmm_total_pages;
-            return p * ORBIS_PAGE_SIZE;
+            if (run == 0) {
+                start = p;
+            }
+            run++;
+            if (run == count) {
+                for (uint64_t k = 0; k < count; k++) {
+                    bitmap_set(start + k);
+                }
+                pmm_free_pages -= count;
+                pmm_last_hint = (start + count) % pmm_total_pages;
+                return start * ORBIS_PAGE_SIZE;
+            }
+        } else {
+            run = 0;
         }
     }
     return 0;
