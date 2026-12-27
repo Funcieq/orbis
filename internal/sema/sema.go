@@ -20,6 +20,7 @@ const (
 	KindClass
 	KindEnum
 	KindResult
+	KindArray
 )
 
 // Type is a resolved semantic type.
@@ -48,7 +49,7 @@ type FieldInfo struct {
 
 // IsGC reports whether values of this type are GC-managed heap references.
 func (t *Type) IsGC() bool {
-	return t != nil && (t.Kind == KindClass || t.Kind == KindResult)
+	return t != nil && (t.Kind == KindClass || t.Kind == KindResult || t.Kind == KindArray)
 }
 
 // IsInteger reports whether values of this type are integer primitives.
@@ -58,7 +59,7 @@ func (t *Type) IsInteger() bool {
 
 // IsPointerLike reports whether values of this type are pointers, strings, or classes.
 func (t *Type) IsPointerLike() bool {
-	return t != nil && (t.Kind == KindPtr || t.Kind == KindString || t.Kind == KindClass || t.Kind == KindResult)
+	return t != nil && (t.Kind == KindPtr || t.Kind == KindString || t.Kind == KindClass || t.Kind == KindResult || t.Kind == KindArray)
 }
 
 func (t *Type) FieldByName(name string) (FieldInfo, bool) {
@@ -81,7 +82,7 @@ func (t *Type) Equal(other *Type) bool {
 		return false
 	}
 	switch t.Kind {
-	case KindPtr:
+	case KindPtr, KindArray:
 		return t.Elem.Equal(other.Elem)
 	case KindInt:
 		return t.Size == other.Size && t.Signed == other.Signed
@@ -95,6 +96,9 @@ func (t *Type) Equal(other *Type) bool {
 func (t *Type) String() string {
 	if t == nil {
 		return "void"
+	}
+	if t.Kind == KindArray {
+		return "[]" + t.Elem.String()
 	}
 	if t.Kind == KindPtr {
 		if t.Volatile {
@@ -562,6 +566,19 @@ func (c *Checker) resolveType(ref *ast.TypeRef) (*Type, error) {
 	if ref == nil {
 		return VoidType, nil
 	}
+	if ref.IsSlice {
+		elem, err := c.resolveType(ref.Elem)
+		if err != nil {
+			return nil, err
+		}
+		return &Type{
+			Kind:  KindArray,
+			Name:  ref.String(),
+			Size:  8,
+			Align: 8,
+			Elem:  elem,
+		}, nil
+	}
 	if ref.IsPtr {
 		elem, err := c.resolveType(ref.Elem)
 		if err != nil {
@@ -1001,6 +1018,51 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 	case *ast.ResultExpr:
 		return nil, fmt.Errorf("%s: Ok/Err requires a Result<T, E> return context", e.Pos)
 
+	case *ast.ArrayLit:
+		if c.curFunc.IsNoGC {
+			return nil, fmt.Errorf("%s: cannot allocate array literal inside @nogc function %q", e.Pos, c.curFunc.Decl.Name)
+		}
+		if len(e.Elems) == 0 {
+			return nil, fmt.Errorf("%s: empty array literal is not yet supported", e.Pos)
+		}
+		elemType, err := c.checkExpr(e.Elems[0])
+		if err != nil {
+			return nil, err
+		}
+		for i := 1; i < len(e.Elems); i++ {
+			et, err := c.checkExpr(e.Elems[i])
+			if err != nil {
+				return nil, err
+			}
+			if !c.isAssignable(elemType, et, e.Elems[i]) {
+				return nil, fmt.Errorf("%s: array element %d has type %s, expected %s", e.Elems[i].GetPos(), i, et, elemType)
+			}
+		}
+		return &Type{
+			Kind:  KindArray,
+			Name:  "[]" + elemType.String(),
+			Size:  8,
+			Align: 8,
+			Elem:  elemType,
+		}, nil
+
+	case *ast.IndexExpr:
+		objType, err := c.checkExpr(e.Object)
+		if err != nil {
+			return nil, err
+		}
+		if objType.Kind != KindArray {
+			return nil, fmt.Errorf("%s: cannot index non-array type %s", e.Pos, objType)
+		}
+		idxType, err := c.checkExpr(e.Index)
+		if err != nil {
+			return nil, err
+		}
+		if !idxType.IsInteger() {
+			return nil, fmt.Errorf("%s: array index must be integer, got %s", e.Index.GetPos(), idxType)
+		}
+		return objType.Elem, nil
+
 	case *ast.NewExpr:
 		if c.curFunc.IsNoGC {
 			return nil, fmt.Errorf("%s: cannot allocate class %q inside @nogc function %q", e.Pos, e.TypeName, c.curFunc.Decl.Name)
@@ -1100,6 +1162,13 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 			return fn.Ret, nil
 
 		case *ast.FieldExpr:
+			// Check built-in .len() method on []T arrays.
+			if objType, err := c.checkExpr(callee.Object); err == nil && objType.Kind == KindArray && callee.Field == "len" {
+				if len(e.Args) != 0 {
+					return nil, fmt.Errorf("%s: %s.len expects 0 args", e.Pos, objType.Name)
+				}
+				return U64Type, nil
+			}
 			// Check built-in methods on Result<T, E>.
 			if objType, err := c.checkExpr(callee.Object); err == nil && objType.Kind == KindResult {
 				switch callee.Field {

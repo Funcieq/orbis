@@ -21,6 +21,9 @@ func substTypeRef(ref *ast.TypeRef, subst map[string]*ast.TypeRef) *ast.TypeRef 
 	if ref == nil {
 		return nil
 	}
+	if ref.IsSlice {
+		return &ast.TypeRef{IsSlice: true, Elem: substTypeRef(ref.Elem, subst), Pos: ref.Pos}
+	}
 	if ref.IsPtr {
 		return &ast.TypeRef{
 			IsPtr:    true,
@@ -45,6 +48,9 @@ func substTypeRef(ref *ast.TypeRef, subst map[string]*ast.TypeRef) *ast.TypeRef 
 func typeToRef(t *Type) *ast.TypeRef {
 	if t == nil {
 		return nil
+	}
+	if t.Kind == KindArray {
+		return &ast.TypeRef{IsSlice: true, Elem: typeToRef(t.Elem)}
 	}
 	if t.Kind == KindPtr {
 		return &ast.TypeRef{IsPtr: true, Volatile: t.Volatile, Elem: typeToRef(t.Elem)}
@@ -160,6 +166,14 @@ func cloneExpr(expr ast.Expr, subst map[string]*ast.TypeRef) ast.Expr {
 		return &ast.ResultExpr{IsOk: e.IsOk, Value: cloneExpr(e.Value, subst), Pos: e.Pos}
 	case *ast.FieldExpr:
 		return &ast.FieldExpr{Object: cloneExpr(e.Object, subst), Field: e.Field, Pos: e.Pos}
+	case *ast.ArrayLit:
+		elems := make([]ast.Expr, len(e.Elems))
+		for i, el := range e.Elems {
+			elems[i] = cloneExpr(el, subst)
+		}
+		return &ast.ArrayLit{Elems: elems, Pos: e.Pos}
+	case *ast.IndexExpr:
+		return &ast.IndexExpr{Object: cloneExpr(e.Object, subst), Index: cloneExpr(e.Index, subst), Pos: e.Pos}
 	case *ast.CallExpr:
 		targs := make([]*ast.TypeRef, len(e.TypeArgs))
 		for i, a := range e.TypeArgs {

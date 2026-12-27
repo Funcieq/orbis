@@ -22,6 +22,7 @@ type TypeRef struct {
 	Name     string
 	TypeArgs []*TypeRef
 	IsPtr    bool
+	IsSlice  bool
 	Volatile bool
 	Elem     *TypeRef
 	Pos      lexer.Pos
@@ -30,6 +31,9 @@ type TypeRef struct {
 func (t *TypeRef) String() string {
 	if t == nil {
 		return "void"
+	}
+	if t.IsSlice {
+		return "[]" + t.Elem.String()
 	}
 	if t.IsPtr {
 		if t.Volatile {
@@ -324,6 +328,25 @@ type FieldExpr struct {
 
 func (*FieldExpr) exprNode()          {}
 func (e *FieldExpr) GetPos() lexer.Pos { return e.Pos }
+
+// ArrayLit constructs a GC-managed array literal: `[e1, e2, ...]`.
+type ArrayLit struct {
+	Elems []Expr
+	Pos   lexer.Pos
+}
+
+func (*ArrayLit) exprNode()          {}
+func (e *ArrayLit) GetPos() lexer.Pos { return e.Pos }
+
+// IndexExpr indexes into an array: `obj[index]`.
+type IndexExpr struct {
+	Object Expr
+	Index  Expr
+	Pos    lexer.Pos
+}
+
+func (*IndexExpr) exprNode()          {}
+func (e *IndexExpr) GetPos() lexer.Pos { return e.Pos }
 
 // CallExpr represents a function call: `callee[<TypeArgs>](args...)`.
 type CallExpr struct {

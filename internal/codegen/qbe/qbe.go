@@ -341,6 +341,13 @@ func (e *emitter) emitStmt(st ast.Stmt) error {
 			}
 			e.out.WriteString(fmt.Sprintf("\t%s %s, %s\n", qbeStoreOp(ft), val, addr))
 			return nil
+		case *ast.IndexExpr:
+			addr, elemType, err := e.emitIndexAddr(tgt)
+			if err != nil {
+				return err
+			}
+			e.out.WriteString(fmt.Sprintf("\t%s %s, %s\n", qbeStoreOp(elemType), val, addr))
+			return nil
 		case *ast.UnaryExpr:
 			if tgt.Op == lexer.Star {
 				ptr, err := e.emitExpr(tgt.Expr)
@@ -578,6 +585,52 @@ func (e *emitter) emitFieldAddr(fe *ast.FieldExpr) (string, *sema.Type, error) {
 	return addr, field.Type, nil
 }
 
+func (e *emitter) emitIndexAddr(ie *ast.IndexExpr) (string, *sema.Type, error) {
+	arrType := e.cf.ExprTypes[ie.Object]
+	elemType := arrType.Elem
+	elemSize := elemType.Size
+	if elemType.IsGC() {
+		elemSize = 8
+	}
+	arrPtr, err := e.emitExpr(ie.Object)
+	if err != nil {
+		return "", nil, err
+	}
+	idxVal, err := e.emitExpr(ie.Index)
+	if err != nil {
+		return "", nil, err
+	}
+	idxType := e.cf.ExprTypes[ie.Index]
+	idx64 := idxVal
+	if qbeType(idxType) == "w" {
+		idx64 = e.tmp()
+		if idxType.Signed {
+			e.out.WriteString(fmt.Sprintf("\t%s =l extsw %s\n", idx64, idxVal))
+		} else {
+			e.out.WriteString(fmt.Sprintf("\t%s =l extuw %s\n", idx64, idxVal))
+		}
+	}
+	lenVal := e.tmp()
+	e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", lenVal, arrPtr))
+	cond := e.tmp()
+	e.out.WriteString(fmt.Sprintf("\t%s =w cultl %s, %s\n", cond, idx64, lenVal))
+	okLbl := e.lbl("idx_ok")
+	oobLbl := e.lbl("idx_oob")
+	e.out.WriteString(fmt.Sprintf("\tjnz %s, %s, %s\n", cond, okLbl, oobLbl))
+	e.out.WriteString(oobLbl + "\n")
+	msgSym := e.internString("array index out of bounds")
+	e.out.WriteString(fmt.Sprintf("\tcall $orbis_panic(l %s)\n", msgSym))
+	e.out.WriteString(fmt.Sprintf("\tjmp %s\n", okLbl))
+	e.out.WriteString(okLbl + "\n")
+	off := e.tmp()
+	e.out.WriteString(fmt.Sprintf("\t%s =l mul %s, %d\n", off, idx64, elemSize))
+	dataBase := e.tmp()
+	e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 16\n", dataBase, arrPtr))
+	addr := e.tmp()
+	e.out.WriteString(fmt.Sprintf("\t%s =l add %s, %s\n", addr, dataBase, off))
+	return addr, elemType, nil
+}
+
 func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 	switch ex := expr.(type) {
 	case *ast.IntLit:
@@ -595,6 +648,37 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		slot := e.locals[ex.Name]
 		t := e.tmp()
 		e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", t, qbeType(slot.typ), qbeLoadOp(slot.typ), slot.addr))
+		return t, nil
+
+	case *ast.ArrayLit:
+		arrType := e.cf.ExprTypes[ex]
+		elemType := arrType.Elem
+		elemSize := elemType.Size
+		isGC := 0
+		if elemType.IsGC() {
+			elemSize = 8
+			isGC = 1
+		}
+		ptr := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l call $orbis_array_alloc(l %d, l %d, l %d)\n", ptr, len(ex.Elems), elemSize, isGC))
+		for i, el := range ex.Elems {
+			v, err := e.emitExpr(el)
+			if err != nil {
+				return "", err
+			}
+			addr := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =l add %s, %d\n", addr, ptr, 16+i*elemSize))
+			e.out.WriteString(fmt.Sprintf("\t%s %s, %s\n", qbeStoreOp(elemType), v, addr))
+		}
+		return ptr, nil
+
+	case *ast.IndexExpr:
+		addr, elemType, err := e.emitIndexAddr(ex)
+		if err != nil {
+			return "", err
+		}
+		t := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", t, qbeType(elemType), qbeLoadOp(elemType), addr))
 		return t, nil
 
 	case *ast.NewExpr:
@@ -640,6 +724,17 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		return t, nil
 
 	case *ast.CallExpr:
+		if fe, ok := ex.Callee.(*ast.FieldExpr); ok {
+			if objType, tok := e.cf.ExprTypes[fe.Object]; tok && objType.Kind == sema.KindArray && fe.Field == "len" {
+				ptr, err := e.emitExpr(fe.Object)
+				if err != nil {
+					return "", err
+				}
+				t := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", t, ptr))
+				return t, nil
+			}
+		}
 		if fe, ok := ex.Callee.(*ast.FieldExpr); ok {
 			if objType, tok := e.cf.ExprTypes[fe.Object]; tok && objType.Kind == sema.KindResult {
 				ptr, err := e.emitExpr(fe.Object)

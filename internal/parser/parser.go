@@ -202,6 +202,17 @@ func (p *Parser) looksLikeGenericCall() bool {
 
 func (p *Parser) parseType() (*ast.TypeRef, error) {
 	t := p.cur()
+	if t.Kind == lexer.LBracket {
+		p.advance()
+		if _, err := p.expect(lexer.RBracket); err != nil {
+			return nil, err
+		}
+		elem, err := p.parseType()
+		if err != nil {
+			return nil, err
+		}
+		return &ast.TypeRef{IsSlice: true, Elem: elem, Pos: t.Pos}, nil
+	}
 	if t.Kind == lexer.Star {
 		p.advance()
 		vol := false
@@ -728,6 +739,16 @@ func (p *Parser) parsePostfix() (ast.Expr, error) {
 	}
 	for {
 		switch p.cur().Kind {
+		case lexer.LBracket:
+			lb := p.advance()
+			idx, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(lexer.RBracket); err != nil {
+				return nil, err
+			}
+			expr = &ast.IndexExpr{Object: expr, Index: idx, Pos: lb.Pos}
 		case lexer.Dot:
 			dotTok := p.advance()
 			name, err := p.expect(lexer.Ident)
@@ -847,6 +868,26 @@ func (p *Parser) parsePrimary() (ast.Expr, error) {
 			return nil, err
 		}
 		return &ast.NewExpr{TypeName: name.Text, TypeArgs: typeArgs, Pos: t.Pos}, nil
+	case lexer.LBracket:
+		lb := p.advance()
+		var elems []ast.Expr
+		if p.cur().Kind != lexer.RBracket {
+			for {
+				el, err := p.parseExpr()
+				if err != nil {
+					return nil, err
+				}
+				elems = append(elems, el)
+				if p.cur().Kind != lexer.Comma {
+					break
+				}
+				p.advance()
+			}
+		}
+		if _, err := p.expect(lexer.RBracket); err != nil {
+			return nil, err
+		}
+		return &ast.ArrayLit{Elems: elems, Pos: lb.Pos}, nil
 	case lexer.LParen:
 		p.advance()
 		expr, err := p.parseExpr()

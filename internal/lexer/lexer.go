@@ -46,6 +46,8 @@ const (
 	RParen    // )
 	LBrace    // {
 	RBrace    // }
+	LBracket  // [
+	RBracket  // ]
 	Comma     // ,
 	Colon     // :
 	Semicolon // ;
@@ -134,6 +136,8 @@ var kindNames = map[Kind]string{
 	RParen:    ")",
 	LBrace:    "{",
 	RBrace:    "}",
+	LBracket:  "[",
+	RBracket:  "]",
 	Comma:     ",",
 	Colon:     ":",
 	Semicolon: ";",
@@ -335,6 +339,10 @@ func (l *Lexer) Next() (Token, error) {
 		return Token{Kind: LBrace, Text: "{", Pos: p}, nil
 	case '}':
 		return Token{Kind: RBrace, Text: "}", Pos: p}, nil
+	case '[':
+		return Token{Kind: LBracket, Text: "[", Pos: p}, nil
+	case ']':
+		return Token{Kind: RBracket, Text: "]", Pos: p}, nil
 	case ',':
 		return Token{Kind: Comma, Text: ",", Pos: p}, nil
 	case ':':
