@@ -343,8 +343,13 @@ fn verify_vmm(): void {
     mem.free_page(phys)
 
     if got == magic && translated == phys && after == 0 {
-        serial.writeln("VMM OK")
-        console.println("Status: VMM OK (4-level paging)")
+        let lvl = vmm.levels()
+        serial.write("VMM OK (")
+        serial.write_u64(lvl)
+        serial.write("-level)\n")
+        console.print("Status: VMM OK (")
+        console.print_u64(lvl)
+        console.println("-level paging)")
     } else {
         serial.writeln("VMM FAIL")
         console.println("Status: VMM FAIL")
