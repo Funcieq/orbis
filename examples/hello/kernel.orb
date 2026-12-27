@@ -331,6 +331,12 @@ fn run_shell(): void {
 }
 
 @nogc
+@nogc
+fn orb_kthread_worker(arg: *u8): i64 {
+    let val = arg as u64
+    return (val + 1) as i64
+}
+
 fn verify_vmm(): void {
     let phys = mem.alloc_page()
     let virt: u64 = 0xFFFFFFFF90000000
@@ -414,6 +420,13 @@ fn kmain(): void {
     sched.demo()
     sync.demo()
     sched.preempt_demo()
+    let kt_id = kthread.spawn("orb_worker", orb_kthread_worker, 41 as *u8)
+    var kt_code: i64 = 0
+    if kthread.join(kt_id, &kt_code) && kt_code == 42 {
+        serial.writeln("ORB KTHREAD OK (fn ptr exit=42)")
+    } else {
+        serial.writeln("ORB KTHREAD FAIL")
+    }
     var sl: Spinlock
     sl.init()
     sl.lock()
