@@ -391,3 +391,24 @@ fn mix(): bool {
 		t.Fatal("expected type error when comparing different enum types")
 	}
 }
+
+func TestEnumBackingTypeU8(t *testing.T) {
+	src := `
+module test
+enum Mode : u8 {
+	Idle,
+	Running = 2,
+}
+
+@nogc
+fn test_mode(m: Mode): Mode {
+	var cur: Mode = m
+	cur = Mode.Running
+	return cur
+}
+`
+	ir := compileIR(t, src)
+	if !strings.Contains(ir, "storeb") || !strings.Contains(ir, "loadub") {
+		t.Fatalf("expected 1-byte storeb/loadub for enum : u8\nIR:\n%s", ir)
+	}
+}
