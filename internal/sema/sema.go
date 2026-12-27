@@ -142,16 +142,19 @@ type CheckedFile struct {
 	Types       map[string]*Type
 	Classes     []*Type
 	Funcs       map[string]*FuncInfo
+	Modules     map[string]map[string]*FuncInfo
 	FuncOrder   []*FuncInfo
 	ExprTypes   map[ast.Expr]*Type
 	VarTypes    map[*ast.VarStmt]*Type
 	MethodCalls map[*ast.CallExpr]*FuncInfo
+	ModuleCalls map[*ast.CallExpr]*FuncInfo
 }
 
 type Checker struct {
 	out        *CheckedFile
 	scopes     []map[string]varEntry
 	curFunc    *FuncInfo
+	curMod     string // non-empty while checking an imported module body
 	builtins   map[string]*Type
 	entryCount int
 }
@@ -164,12 +167,14 @@ type varEntry struct {
 // Check performs semantic analysis and type checking on a parsed AST File.
 func Check(file *ast.File) (*CheckedFile, error) {
 	out := &CheckedFile{
-		File:      file,
-		Types:     make(map[string]*Type),
-		Funcs:     make(map[string]*FuncInfo),
+		File:        file,
+		Types:       make(map[string]*Type),
+		Funcs:       make(map[string]*FuncInfo),
+		Modules:     make(map[string]map[string]*FuncInfo),
 		ExprTypes:   make(map[ast.Expr]*Type),
 		VarTypes:    make(map[*ast.VarStmt]*Type),
 		MethodCalls: make(map[*ast.CallExpr]*FuncInfo),
+		ModuleCalls: make(map[*ast.CallExpr]*FuncInfo),
 	}
 	c := &Checker{
 		out: out,
@@ -184,6 +189,66 @@ func Check(file *ast.File) (*CheckedFile, error) {
 			"usize":  UsizeType,
 			"string": StringType,
 		},
+	}
+
+	// Register imported module functions in their own namespaces first.
+	for _, dep := range file.Deps {
+		if _, ok := c.out.Modules[dep.Module]; !ok {
+			c.out.Modules[dep.Module] = make(map[string]*FuncInfo)
+		}
+		modFuncs := c.out.Modules[dep.Module]
+		for _, decl := range dep.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			if _, exists := modFuncs[fn.Name]; exists {
+				return nil, fmt.Errorf("%s: duplicate function %q in module %q", fn.Pos, fn.Name, dep.Module)
+			}
+			_, isNoGC := ast.HasAttr(fn.Attrs, "nogc")
+			extAttr, isExtern := ast.HasAttr(fn.Attrs, "extern")
+			if isExtern && fn.Body != nil {
+				return nil, fmt.Errorf("%s: @extern function %q must not have a body", fn.Pos, fn.Name)
+			}
+			if !isExtern && fn.Body == nil {
+				return nil, fmt.Errorf("%s: function %q requires a body (or @extern)", fn.Pos, fn.Name)
+			}
+			sym := dep.Module + "_" + fn.Name
+			if isExtern && extAttr.Arg != "" {
+				sym = extAttr.Arg
+			}
+			params := make([]*Type, len(fn.Params))
+			hasGCLocal := false
+			for i, p := range fn.Params {
+				pt, err := c.resolveType(p.Type)
+				if err != nil {
+					return nil, err
+				}
+				params[i] = pt
+				if pt.IsGC() {
+					hasGCLocal = true
+				}
+			}
+			ret := VoidType
+			if fn.Ret != nil {
+				var err error
+				ret, err = c.resolveType(fn.Ret)
+				if err != nil {
+					return nil, err
+				}
+			}
+			info := &FuncInfo{
+				Decl:       fn,
+				Symbol:     sym,
+				Params:     params,
+				Ret:        ret,
+				IsNoGC:     isNoGC,
+				IsExtern:   isExtern,
+				HasGCLocal: hasGCLocal,
+			}
+			modFuncs[fn.Name] = info
+			c.out.FuncOrder = append(c.out.FuncOrder, info)
+		}
 	}
 
 	// Pass 1: register struct and class names.
@@ -333,8 +398,33 @@ func Check(file *ast.File) (*CheckedFile, error) {
 		}
 	}
 
-	// Pass 4: type-check function bodies.
-	for _, info := range c.out.FuncOrder {
+	// Pass 4: type-check imported module function bodies.
+	for _, dep := range file.Deps {
+		c.curMod = dep.Module
+		for _, decl := range dep.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			info := c.out.Modules[dep.Module][fn.Name]
+			if info.IsExtern {
+				continue
+			}
+			c.curFunc = info
+			c.pushScope()
+			for i, p := range info.Decl.Params {
+				c.defineVar(p.Name, info.Params[i], false)
+			}
+			if err := c.checkBlock(info.Decl.Body); err != nil {
+				return nil, err
+			}
+			c.popScope()
+		}
+	}
+	c.curMod = ""
+
+	// Pass 5: type-check root function bodies.
+	for _, info := range c.out.Funcs {
 		if info.IsExtern {
 			continue
 		}
@@ -634,7 +724,16 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 	case *ast.CallExpr:
 		switch callee := e.Callee.(type) {
 		case *ast.Ident:
-			fn, ok := c.out.Funcs[callee.Name]
+			var fn *FuncInfo
+			var ok bool
+			if c.curMod != "" {
+				if modFuncs, mok := c.out.Modules[c.curMod]; mok {
+					fn, ok = modFuncs[callee.Name]
+				}
+			}
+			if !ok {
+				fn, ok = c.out.Funcs[callee.Name]
+			}
 			if !ok {
 				return nil, fmt.Errorf("%s: undefined function %q", callee.Pos, callee.Name)
 			}
@@ -653,9 +752,41 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 					return nil, fmt.Errorf("%s: argument %d of %q: expected %s, got %s", arg.GetPos(), i+1, callee.Name, fn.Params[i], at)
 				}
 			}
+			if c.curMod != "" && c.out.Modules[c.curMod][callee.Name] == fn {
+				c.out.ModuleCalls[e] = fn
+			}
 			return fn.Ret, nil
 
 		case *ast.FieldExpr:
+			// Check for module-qualified call: `mod.func(args...)`
+			if modIdent, ok := callee.Object.(*ast.Ident); ok {
+				if _, isLocal := c.lookupVar(modIdent.Name); !isLocal {
+					if modFuncs, isMod := c.out.Modules[modIdent.Name]; isMod {
+						fn, exists := modFuncs[callee.Field]
+						if !exists {
+							return nil, fmt.Errorf("%s: module %q has no function %q", callee.Pos, modIdent.Name, callee.Field)
+						}
+						if c.curFunc.IsNoGC && !fn.IsNoGC {
+							return nil, fmt.Errorf("%s: @nogc function %q cannot call non-@nogc function %s.%s", e.Pos, c.curFunc.Decl.Name, modIdent.Name, callee.Field)
+						}
+						if len(e.Args) != len(fn.Params) {
+							return nil, fmt.Errorf("%s: %s.%s expects %d args, got %d", e.Pos, modIdent.Name, callee.Field, len(fn.Params), len(e.Args))
+						}
+						for i, arg := range e.Args {
+							at, err := c.checkExpr(arg)
+							if err != nil {
+								return nil, err
+							}
+							if !c.isAssignable(fn.Params[i], at, arg) {
+								return nil, fmt.Errorf("%s: argument %d of %s.%s: expected %s, got %s", arg.GetPos(), i+1, modIdent.Name, callee.Field, fn.Params[i], at)
+							}
+						}
+						c.out.ModuleCalls[e] = fn
+						return fn.Ret, nil
+					}
+				}
+			}
+
 			objType, err := c.checkExpr(callee.Object)
 			if err != nil {
 				return nil, err

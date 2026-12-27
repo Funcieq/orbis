@@ -511,6 +511,23 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		return t, nil
 
 	case *ast.CallExpr:
+		if fn, ok := e.cf.ModuleCalls[ex]; ok {
+			argParts := make([]string, len(ex.Args))
+			for i, a := range ex.Args {
+				v, err := e.emitExpr(a)
+				if err != nil {
+					return "", err
+				}
+				argParts[i] = fmt.Sprintf("%s %s", qbeType(fn.Params[i]), v)
+			}
+			if fn.Ret.Kind == sema.KindVoid {
+				e.out.WriteString(fmt.Sprintf("\tcall $%s(%s)\n", fn.Symbol, strings.Join(argParts, ", ")))
+				return "", nil
+			}
+			t := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =%s call $%s(%s)\n", t, qbeType(fn.Ret), fn.Symbol, strings.Join(argParts, ", ")))
+			return t, nil
+		}
 		if method, ok := e.cf.MethodCalls[ex]; ok {
 			fe := ex.Callee.(*ast.FieldExpr)
 			objType := e.cf.ExprTypes[fe.Object]

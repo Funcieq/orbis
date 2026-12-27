@@ -10,13 +10,13 @@ import (
 )
 
 // Load parses the entry file and recursively resolves all `import` declarations
-// using the provided search directories.
+// into entry.Deps without flattening module namespaces.
 func Load(entryPath string, searchDirs []string) (*ast.File, error) {
 	visited := make(map[string]bool)
-	var mergedDecls []ast.Decl
+	var deps []*ast.File
 
-	var loadOne func(path string) (*ast.File, error)
-	loadOne = func(path string) (*ast.File, error) {
+	var loadOne func(path string, isRoot bool) (*ast.File, error)
+	loadOne = func(path string, isRoot bool) (*ast.File, error) {
 		abs, err := filepath.Abs(path)
 		if err != nil {
 			return nil, err
@@ -40,23 +40,27 @@ func Load(entryPath string, searchDirs []string) (*ast.File, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
-			if _, err := loadOne(resolved); err != nil {
+			if _, err := loadOne(resolved, false); err != nil {
 				return nil, err
 			}
 		}
-		mergedDecls = append(mergedDecls, file.Decls...)
+
+		if !isRoot {
+			if file.Module == "" {
+				base := filepath.Base(abs)
+				file.Module = base[:len(base)-len(filepath.Ext(base))]
+			}
+			deps = append(deps, file)
+		}
 		return file, nil
 	}
 
-	root, err := loadOne(entryPath)
+	root, err := loadOne(entryPath, true)
 	if err != nil {
 		return nil, err
 	}
-	return &ast.File{
-		Module:  root.Module,
-		Imports: root.Imports,
-		Decls:   mergedDecls,
-	}, nil
+	root.Deps = deps
+	return root, nil
 }
 
 func resolveImport(imp string, baseDir string, searchDirs []string) (string, error) {

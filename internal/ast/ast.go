@@ -7,6 +7,7 @@ type File struct {
 	Module  string
 	Imports []string
 	Decls   []Decl
+	Deps    []*File // resolved imported modules (populated by loader)
 }
 
 // Attr represents an @attribute attached to a declaration.
