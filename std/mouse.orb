@@ -1,0 +1,33 @@
+module mouse
+
+@nogc
+@extern("orbis_mouse_init")
+fn init(max_x: i32, max_y: i32): void
+
+@nogc
+@extern("orbis_mouse_x")
+fn x(): i32
+
+@nogc
+@extern("orbis_mouse_y")
+fn y(): i32
+
+@nogc
+@extern("orbis_mouse_buttons")
+fn buttons(): u32
+
+@nogc
+@extern("orbis_mouse_left")
+fn left(): bool
+
+@nogc
+@extern("orbis_mouse_right")
+fn right(): bool
+
+@nogc
+@extern("orbis_mouse_packets")
+fn packets(): u64
+
+@nogc
+@extern("orbis_mouse_ready")
+fn ready(): bool
