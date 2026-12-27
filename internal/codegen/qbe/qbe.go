@@ -437,6 +437,54 @@ func (e *emitter) emitStmt(st ast.Stmt) error {
 		e.curIsTerm = false
 		return nil
 
+	case *ast.ForRangeStmt:
+		startVal, err := e.emitExpr(s.Start)
+		if err != nil {
+			return err
+		}
+		endVal, err := e.emitExpr(s.End)
+		if err != nil {
+			return err
+		}
+		varType := e.cf.ExprTypes[s.Start]
+		slot := e.allocLocal(s.Var, varType, false)
+		e.emitStoreLocal(slot, startVal)
+
+		condLbl := e.lbl("for_cond")
+		bodyLbl := e.lbl("for_body")
+		endLbl := e.lbl("for_end")
+		qt := qbeType(varType)
+		cmpOp := "cslt" + qt
+		if !varType.Signed {
+			cmpOp = "cult" + qt
+		}
+		loadOp := qbeLoadOp(varType)
+		storeOp := qbeStoreOp(varType)
+
+		e.out.WriteString(condLbl + "\n")
+		cur := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", cur, qt, loadOp, slot.addr))
+		cond := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =w %s %s, %s\n", cond, cmpOp, cur, endVal))
+		e.out.WriteString(fmt.Sprintf("\tjnz %s, %s, %s\n", cond, bodyLbl, endLbl))
+
+		e.out.WriteString(bodyLbl + "\n")
+		e.curIsTerm = false
+		if err := e.emitBlock(s.Body); err != nil {
+			return err
+		}
+		if !e.curIsTerm {
+			cur2 := e.tmp()
+			next := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", cur2, qt, loadOp, slot.addr))
+			e.out.WriteString(fmt.Sprintf("\t%s =%s add %s, 1\n", next, qt, cur2))
+			e.out.WriteString(fmt.Sprintf("\t%s %s, %s\n", storeOp, next, slot.addr))
+			e.out.WriteString(fmt.Sprintf("\tjmp %s\n", condLbl))
+		}
+		e.out.WriteString(endLbl + "\n")
+		e.curIsTerm = false
+		return nil
+
 	case *ast.ExprStmt:
 		_, err := e.emitExpr(s.Expr)
 		return err
@@ -649,6 +697,11 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		rv, err := e.emitExpr(ex.Right)
 		if err != nil {
 			return "", err
+		}
+		if lt.Kind == sema.KindString && rt.Kind == sema.KindString && ex.Op == lexer.Plus {
+			t := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =l call $orbis_str_concat(l %s, l %s)\n", t, lv, rv))
+			return t, nil
 		}
 		if lt.Kind == sema.KindString && rt.Kind == sema.KindString && (ex.Op == lexer.EqEq || ex.Op == lexer.BangEq) {
 			eq := e.tmp()

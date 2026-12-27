@@ -28,6 +28,8 @@ const (
 	If
 	Else
 	While
+	For
+	In
 	Return
 	True
 	False
@@ -46,6 +48,7 @@ const (
 	Colon     // :
 	Semicolon // ;
 	Dot       // .
+	DotDot    // ..
 	At        // @
 	Eq        // =
 	EqEq      // ==
@@ -56,7 +59,9 @@ const (
 	Gt        // >
 	GtEq      // >=
 	Plus      // +
+	PlusEq    // +=
 	Minus     // -
+	MinusEq   // -=
 	Star      // *
 	Slash     // /
 	Percent   // %
@@ -80,6 +85,8 @@ var keywords = map[string]Kind{
 	"if":       If,
 	"else":     Else,
 	"while":    While,
+	"for":      For,
+	"in":       In,
 	"return":   Return,
 	"true":     True,
 	"false":    False,
@@ -106,6 +113,8 @@ var kindNames = map[Kind]string{
 	If:        "if",
 	Else:      "else",
 	While:     "while",
+	For:       "for",
+	In:        "in",
 	Return:    "return",
 	True:      "true",
 	False:     "false",
@@ -122,6 +131,7 @@ var kindNames = map[Kind]string{
 	Colon:     ":",
 	Semicolon: ";",
 	Dot:       ".",
+	DotDot:    "..",
 	At:        "@",
 	Eq:        "=",
 	EqEq:      "==",
@@ -132,7 +142,9 @@ var kindNames = map[Kind]string{
 	Gt:        ">",
 	GtEq:      ">=",
 	Plus:      "+",
+	PlusEq:    "+=",
 	Minus:     "-",
+	MinusEq:   "-=",
 	Star:      "*",
 	Slash:     "/",
 	Percent:   "%",
@@ -322,12 +334,24 @@ func (l *Lexer) Next() (Token, error) {
 	case ';':
 		return Token{Kind: Semicolon, Text: ";", Pos: p}, nil
 	case '.':
+		if l.peek() == '.' {
+			l.advance()
+			return Token{Kind: DotDot, Text: "..", Pos: p}, nil
+		}
 		return Token{Kind: Dot, Text: ".", Pos: p}, nil
 	case '@':
 		return Token{Kind: At, Text: "@", Pos: p}, nil
 	case '+':
+		if l.peek() == '=' {
+			l.advance()
+			return Token{Kind: PlusEq, Text: "+=", Pos: p}, nil
+		}
 		return Token{Kind: Plus, Text: "+", Pos: p}, nil
 	case '-':
+		if l.peek() == '=' {
+			l.advance()
+			return Token{Kind: MinusEq, Text: "-=", Pos: p}, nil
+		}
 		return Token{Kind: Minus, Text: "-", Pos: p}, nil
 	case '*':
 		return Token{Kind: Star, Text: "*", Pos: p}, nil

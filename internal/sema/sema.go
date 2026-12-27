@@ -636,6 +636,27 @@ func (c *Checker) checkStmt(st ast.Stmt) error {
 		}
 		return c.checkBlock(s.Body)
 
+	case *ast.ForRangeStmt:
+		st, err := c.checkExpr(s.Start)
+		if err != nil {
+			return err
+		}
+		if !st.IsInteger() {
+			return fmt.Errorf("%s: for range start must be integer, got %s", s.Pos, st)
+		}
+		et, err := c.checkExpr(s.End)
+		if err != nil {
+			return err
+		}
+		if !et.IsInteger() {
+			return fmt.Errorf("%s: for range end must be integer, got %s", s.Pos, et)
+		}
+		c.pushScope()
+		c.defineVar(s.Var, st, false)
+		err = c.checkBlock(s.Body)
+		c.popScope()
+		return err
+
 	case *ast.ExprStmt:
 		_, err := c.checkExpr(s.Expr)
 		return err
@@ -880,6 +901,12 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 					return lt, nil
 				}
 				return rt, nil
+			}
+			if e.Op == lexer.Plus && lt.Kind == KindString && rt.Kind == KindString {
+				if c.curFunc.IsNoGC {
+					return nil, fmt.Errorf("%s: cannot concatenate strings inside @nogc function %q", e.Pos, c.curFunc.Decl.Name)
+				}
+				return StringType, nil
 			}
 			if e.Op == lexer.Plus && lt.Kind == KindPtr && rt.IsInteger() {
 				return lt, nil

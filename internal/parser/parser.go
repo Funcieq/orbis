@@ -388,6 +388,32 @@ func (p *Parser) parseStmt() (ast.Stmt, error) {
 		}
 		return &ast.WhileStmt{Cond: cond, Body: body, Pos: tok.Pos}, nil
 
+	case lexer.For:
+		tok := p.advance()
+		varTok, err := p.expect(lexer.Ident)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(lexer.In); err != nil {
+			return nil, err
+		}
+		startExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(lexer.DotDot); err != nil {
+			return nil, err
+		}
+		endExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock()
+		if err != nil {
+			return nil, err
+		}
+		return &ast.ForRangeStmt{Var: varTok.Text, Start: startExpr, End: endExpr, Body: body, Pos: tok.Pos}, nil
+
 	case lexer.Defer:
 		tok := p.advance()
 		expr, err := p.parseExpr()
@@ -421,6 +447,22 @@ func (p *Parser) parseStmt() (ast.Stmt, error) {
 				return nil, err
 			}
 			return &ast.AssignStmt{Target: expr, Value: val, Pos: eqTok.Pos}, nil
+		}
+		if p.cur().Kind == lexer.PlusEq || p.cur().Kind == lexer.MinusEq {
+			opTok := p.advance()
+			val, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			binOp := lexer.Plus
+			if opTok.Kind == lexer.MinusEq {
+				binOp = lexer.Minus
+			}
+			return &ast.AssignStmt{
+				Target: expr,
+				Value:  &ast.BinaryExpr{Op: binOp, Left: expr, Right: val, Pos: opTok.Pos},
+				Pos:    opTok.Pos,
+			}, nil
 		}
 		return &ast.ExprStmt{Expr: expr, Pos: pos}, nil
 	}

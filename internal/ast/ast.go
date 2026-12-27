@@ -164,6 +164,17 @@ type WhileStmt struct {
 
 func (*WhileStmt) stmtNode() {}
 
+// ForRangeStmt represents `for var in start..end { ... }`.
+type ForRangeStmt struct {
+	Var   string
+	Start Expr
+	End   Expr
+	Body  *Block
+	Pos   lexer.Pos
+}
+
+func (*ForRangeStmt) stmtNode() {}
+
 // ExprStmt evaluates an expression for its side effects.
 type ExprStmt struct {
 	Expr Expr
