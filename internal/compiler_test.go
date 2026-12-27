@@ -412,3 +412,41 @@ fn test_mode(m: Mode): Mode {
 		t.Fatalf("expected 1-byte storeb/loadub for enum : u8\nIR:\n%s", ir)
 	}
 }
+
+func TestMatchOnEnumAndString(t *testing.T) {
+	src := `
+module test
+enum State : u8 {
+	Idle,
+	Active,
+}
+
+@nogc
+fn code(s: State): i32 {
+	match s {
+		State.Idle => { return 0 }
+		State.Active => { return 1 }
+		_ => { return 2 }
+	}
+}
+
+@nogc
+fn cmd_id(cmd: string): i32 {
+	match cmd {
+		"help" => { return 1 }
+		_ => { return 0 }
+	}
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"@match_arm.",
+		"@match_next.",
+		"@match_end.",
+		"call $orbis_str_eq(",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("expected %q in match IR\nIR:\n%s", want, ir)
+		}
+	}
+}
