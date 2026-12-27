@@ -129,18 +129,16 @@ fn class_name(idx: u64): string {
         return "Unknown"
     }
     let cc = class_code(idx)
-    var name = "Other"
     match cc {
-        0x01 => { name = "Mass Storage" }
-        0x02 => { name = "Network" }
-        0x03 => { name = "Display" }
-        0x04 => { name = "Multimedia" }
-        0x05 => { name = "Memory" }
-        0x06 => { name = "Bridge" }
-        0x07 => { name = "Communication" }
-        0x08 => { name = "System Peripheral" }
-        0x0C => { name = "Serial Bus (USB/SMBus)" }
-        _ => { name = "Other" }
+        0x01 => { return "Mass Storage" }
+        0x02 => { return "Network" }
+        0x03 => { return "Display" }
+        0x04 => { return "Multimedia" }
+        0x05 => { return "Memory" }
+        0x06 => { return "Bridge" }
+        0x07 => { return "Communication" }
+        0x08 => { return "System Peripheral" }
+        0x0C => { return "Serial Bus (USB/SMBus)" }
+        _ => { return "Other" }
     }
-    return name
 }

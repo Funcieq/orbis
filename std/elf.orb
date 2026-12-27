@@ -28,7 +28,7 @@ fn rd64(base: u64, off: u64): u64 {
 fn zero_page(addr: u64): void {
     var i: u64 = 0
     while i < 4096 {
-        let p = (addr + i) as *u8;
+        let p = (addr + i) as *u8
         *p = 0 as u8
         i += 1
     }
@@ -130,7 +130,7 @@ fn load_in(cr3_phys: u64, data: *u8, size: u64, out_entry: *u64): bool {
                     return false
                 }
                 let src_p = (base + p_offset + off) as *u8
-                let dst_p = (dst_phys + hhdm) as *u8;
+                let dst_p = (dst_phys + hhdm) as *u8
                 *dst_p = *src_p
                 off += 1
             }
