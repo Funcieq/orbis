@@ -15,6 +15,7 @@ import sched
 import serial
 import smp
 import str
+import sync
 import sys
 import time
 import vmm
@@ -411,6 +412,7 @@ fn kmain(): void {
     verify_vmm()
     sys.usermode_demo()
     sched.demo()
+    sync.demo()
     console.println("SMP: {smp.online_count()}/{smp.cpu_count()} CPUs online")
     serial.writeln("SMP: {smp.online_count()}/{smp.cpu_count()} CPUs online")
     serial.writeln("RTC: " + format_date())
