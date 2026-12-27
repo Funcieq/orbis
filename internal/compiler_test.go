@@ -811,3 +811,26 @@ fn classify(x: i32): string {
 		t.Fatalf("expected no dangling @match_end block when all arms return\nIR:\n%s", ir)
 	}
 }
+
+func TestLoopAllocHoistedToEntryBlock(t *testing.T) {
+	src := `
+module test
+@nogc
+fn fill(base: u64, n: u64): void {
+	var i: u64 = 0
+	while i < n {
+		let p = (base + i * 4) as *u32
+		*p = 0 as u32
+		i += 1
+	}
+}
+`
+	ir := compileIR(t, src)
+	bodyIdx := strings.Index(ir, "@while_body.")
+	if bodyIdx < 0 {
+		t.Fatalf("expected @while_body block in IR\n%s", ir)
+	}
+	if strings.Contains(ir[bodyIdx:], "alloc8") {
+		t.Fatalf("expected no alloc8 inside loop body (must be hoisted to @start)\nIR:\n%s", ir)
+	}
+}

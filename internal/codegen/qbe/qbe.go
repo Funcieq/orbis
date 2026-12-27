@@ -28,6 +28,7 @@ type localSlot struct {
 type emitter struct {
 	cf        *sema.CheckedFile
 	out       strings.Builder
+	allocs    strings.Builder
 	data      strings.Builder
 	strMap    map[string]string
 	nextStr   int
@@ -278,6 +279,7 @@ func (e *emitter) countGCSlots(fn *sema.FuncInfo) int {
 func (e *emitter) emitFunc(fn *sema.FuncInfo) error {
 	e.curFunc = fn
 	e.locals = make(map[string]*localSlot)
+	e.allocs.Reset()
 	e.nextTmp = 0
 	e.nextLbl = 0
 	e.gcFrame = ""
@@ -301,6 +303,11 @@ func (e *emitter) emitFunc(fn *sema.FuncInfo) error {
 		e.out.WriteString(fmt.Sprintf("%s %%arg_%s", qbeType(fn.Params[i]), p.Name))
 	}
 	e.out.WriteString(") {\n@start\n")
+
+	// Emit body into a temporary builder so all hoisted alloc8 instructions
+	// can be placed cleanly in the @start entry block (preventing stack growth in loops).
+	savedOut := e.out
+	e.out = strings.Builder{}
 
 	// Allocate shadow stack frame if needed.
 	totalGCSlots := 0
@@ -348,6 +355,10 @@ func (e *emitter) emitFunc(fn *sema.FuncInfo) error {
 		}
 	}
 	e.out.WriteString("}\n\n")
+	bodyStr := e.out.String()
+	e.out = savedOut
+	e.out.WriteString(e.allocs.String())
+	e.out.WriteString(bodyStr)
 	return nil
 }
 
@@ -375,7 +386,7 @@ func (e *emitter) allocLocal(name string, t *sema.Type, isGCRoot bool) *localSlo
 	if size < 8 {
 		size = 8
 	}
-	e.out.WriteString(fmt.Sprintf("\t%s =l alloc8 %d\n", addr, size))
+	e.allocs.WriteString(fmt.Sprintf("\t%s =l alloc8 %d\n", addr, size))
 	rootIdx := -1
 	if isGCRoot {
 		rootIdx = e.gcSlots
