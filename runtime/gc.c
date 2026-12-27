@@ -14,8 +14,9 @@ static void gc_abort(const char *msg) {
 }
 #endif
 
-#define GC_FLAG_MARKED 1ULL
-#define GC_HEAP_SIZE   (1024 * 1024) /* 1 MiB static kernel heap for v0.1 */
+#define GC_FLAG_MARKED        1ULL
+#define GC_HEAP_SIZE          (1024 * 1024) /* 1 MiB static kernel heap for v0.1 */
+#define GC_INITIAL_THRESHOLD  (64 * 1024)   /* Trigger automatic GC at 64 KiB */
 
 GcFrame *orbis_gc_top = NULL;
 
@@ -23,6 +24,9 @@ static uint8_t gc_heap[GC_HEAP_SIZE] __attribute__((aligned(16)));
 static size_t gc_bump = 0;
 static GcHeader *gc_objects = NULL;
 static GcHeader *gc_free_list = NULL;
+static uint64_t gc_live = 0;
+static uint64_t gc_threshold = GC_INITIAL_THRESHOLD;
+static uint64_t gc_collections = 0;
 
 static uint64_t align_up16(uint64_t n) {
     return (n + 15ULL) & ~15ULL;
@@ -40,6 +44,9 @@ void orbis_gc_init(void) {
     gc_bump = 0;
     gc_objects = NULL;
     gc_free_list = NULL;
+    gc_live = 0;
+    gc_threshold = GC_INITIAL_THRESHOLD;
+    gc_collections = 0;
 }
 
 static GcHeader *try_reuse_free(uint64_t needed_payload) {
@@ -57,6 +64,12 @@ static GcHeader *try_reuse_free(uint64_t needed_payload) {
 
 void *orbis_gc_alloc(uint64_t size, const GcTypeInfo *type) {
     uint64_t payload_size = align_up16(size == 0 ? 16 : size);
+
+    /* Automatically trigger collection when live bytes reach the threshold. */
+    if (gc_live + payload_size > gc_threshold) {
+        orbis_gc_collect();
+    }
+
     GcHeader *hdr = try_reuse_free(payload_size);
 
     if (!hdr) {
@@ -79,6 +92,7 @@ void *orbis_gc_alloc(uint64_t size, const GcTypeInfo *type) {
     hdr->flags = 0;
     hdr->next = gc_objects;
     gc_objects = hdr;
+    gc_live += hdr->size;
 
     void *payload = (void *)(hdr + 1);
     zero_bytes(payload, (size_t)hdr->size);
@@ -119,11 +133,13 @@ void orbis_gc_collect(void) {
     }
 
     /* Sweep phase: reclaim unmarked objects to the free list. */
+    uint64_t surviving = 0;
     GcHeader **pp = &gc_objects;
     while (*pp) {
         GcHeader *cur = *pp;
         if (cur->flags & GC_FLAG_MARKED) {
             cur->flags &= ~GC_FLAG_MARKED;
+            surviving += cur->size;
             pp = &cur->next;
         } else {
             *pp = cur->next;
@@ -132,14 +148,19 @@ void orbis_gc_collect(void) {
             gc_free_list = cur;
         }
     }
+
+    gc_live = surviving;
+    gc_collections++;
+    uint64_t next = surviving * 2;
+    gc_threshold = (next > GC_INITIAL_THRESHOLD) ? next : GC_INITIAL_THRESHOLD;
 }
 
 uint64_t orbis_gc_live_bytes(void) {
-    uint64_t total = 0;
-    for (GcHeader *cur = gc_objects; cur != NULL; cur = cur->next) {
-        total += cur->size;
-    }
-    return total;
+    return gc_live;
+}
+
+uint64_t orbis_gc_collections(void) {
+    return gc_collections;
 }
 
 uint64_t orbis_gc_live_objects(void) {

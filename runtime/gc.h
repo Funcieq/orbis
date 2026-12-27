@@ -34,5 +34,6 @@ void *orbis_gc_alloc(uint64_t size, const GcTypeInfo *type);
 void orbis_gc_collect(void);
 uint64_t orbis_gc_live_bytes(void);
 uint64_t orbis_gc_live_objects(void);
+uint64_t orbis_gc_collections(void);
 
 #endif /* ORBIS_GC_H */
