@@ -668,6 +668,26 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 				opType = "l"
 			}
 		}
+		if opType == "l" {
+			if qbeType(lt) == "w" {
+				w := e.tmp()
+				if lt.Signed {
+					e.out.WriteString(fmt.Sprintf("\t%s =l extsw %s\n", w, lv))
+				} else {
+					e.out.WriteString(fmt.Sprintf("\t%s =l extuw %s\n", w, lv))
+				}
+				lv = w
+			}
+			if qbeType(rt) == "w" {
+				w := e.tmp()
+				if rt.Signed {
+					e.out.WriteString(fmt.Sprintf("\t%s =l extsw %s\n", w, rv))
+				} else {
+					e.out.WriteString(fmt.Sprintf("\t%s =l extuw %s\n", w, rv))
+				}
+				rv = w
+			}
+		}
 		var op string
 		switch ex.Op {
 		case lexer.Plus:
