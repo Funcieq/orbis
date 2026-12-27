@@ -3,6 +3,7 @@ module hello
 import console
 import fb
 import fmt
+import fs
 import gc
 import input
 import mem
@@ -95,6 +96,26 @@ fn print_help(): void {
     console.set_color(dim, bg)
     console.println("print text back to the console")
     console.set_color(accent, bg)
+    console.print("  ls      ")
+    console.set_color(dim, bg)
+    console.println("list files in ramfs")
+    console.set_color(accent, bg)
+    console.print("  touch   ")
+    console.set_color(dim, bg)
+    console.println("create an empty file: touch <name>")
+    console.set_color(accent, bg)
+    console.print("  write   ")
+    console.set_color(dim, bg)
+    console.println("write text: write <name> <text>")
+    console.set_color(accent, bg)
+    console.print("  cat     ")
+    console.set_color(dim, bg)
+    console.println("print file contents: cat <name>")
+    console.set_color(accent, bg)
+    console.print("  rm      ")
+    console.set_color(dim, bg)
+    console.println("delete a file: rm <name>")
+    console.set_color(accent, bg)
     console.print("  clear   ")
     console.set_color(dim, bg)
     console.println("clear the screen")
@@ -107,6 +128,38 @@ fn print_help(): void {
     console.set_color(dim, bg)
     console.println("halt the CPU")
     console.set_color(fg, bg)
+}
+
+fn list_files(): void {
+    let n = fs.count()
+    if n == 0 {
+        console.println("(empty)")
+        return
+    }
+    var i: u64 = 0
+    while i < n {
+        console.println("  " + fs.name_at(i) + "  (" + fmt.u64(fs.size_at(i)) + " B)")
+        i += 1
+    }
+}
+
+fn handle_write_cmd(rest: string): void {
+    let total = str.len(rest)
+    var sp: u64 = 0
+    while sp < total && str.char_at(rest, sp) != 32 {
+        sp += 1
+    }
+    if sp == 0 || sp >= total {
+        console.println("Usage: write <name> <text>")
+        return
+    }
+    let name = str.substr(rest, 0, sp)
+    let content = str.substr(rest, sp + 1, total - sp - 1)
+    if fs.write(name, content) {
+        console.println("Wrote " + name)
+    } else {
+        console.println("Failed to write " + name)
+    }
 }
 
 fn run_shell(): void {
@@ -150,6 +203,9 @@ fn run_shell(): void {
             "uptime" => {
                 console.println("Uptime: " + fmt.u64(time.uptime_ms()) + " ms")
             }
+            "ls" => {
+                list_files()
+            }
             "clear" => {
                 console.clear()
             }
@@ -165,6 +221,29 @@ fn run_shell(): void {
             _ => {
                 if str.starts_with(cmd, "echo ") {
                     console.println(str.substr(cmd, 5, str.len(cmd) - 5))
+                } else if str.starts_with(cmd, "touch ") {
+                    let name = str.substr(cmd, 6, str.len(cmd) - 6)
+                    if fs.touch(name) {
+                        console.println("Created " + name)
+                    } else {
+                        console.println("Failed to create " + name)
+                    }
+                } else if str.starts_with(cmd, "write ") {
+                    handle_write_cmd(str.substr(cmd, 6, str.len(cmd) - 6))
+                } else if str.starts_with(cmd, "cat ") {
+                    let name = str.substr(cmd, 4, str.len(cmd) - 4)
+                    if fs.exists(name) {
+                        console.println(fs.read(name))
+                    } else {
+                        console.println("File not found: " + name)
+                    }
+                } else if str.starts_with(cmd, "rm ") {
+                    let name = str.substr(cmd, 3, str.len(cmd) - 3)
+                    if fs.remove(name) {
+                        console.println("Removed " + name)
+                    } else {
+                        console.println("File not found: " + name)
+                    }
                 } else {
                     console.set_color(warn, bg)
                     console.println("Unknown command: " + cmd)
