@@ -117,3 +117,87 @@ fn add(a: i32, b: i32): i32 {
 		t.Fatalf("expected no shadow stack frame in @nogc function\nIR:\n%s", ir)
 	}
 }
+
+func TestMethodsAndBitwiseOps(t *testing.T) {
+	src := `
+module test
+class Counter {
+	value: u32
+	fn inc(self, delta: u32): u32 {
+		self.value = (self.value + delta) | (1 << 2)
+		return self.value
+	}
+}
+
+@entry
+fn main(): void {
+	let c = new Counter()
+	let v = c.inc(3)
+}
+`
+	ir := compileIR(t, src)
+	for _, want := range []string{
+		"export function w $Counter_inc(l %arg_self, w %arg_delta)",
+		"shl",
+		"or ",
+		"call $Counter_inc(",
+	} {
+		if !strings.Contains(ir, want) {
+			t.Errorf("generated IR missing %q\nIR:\n%s", want, ir)
+		}
+	}
+}
+
+func TestDeferEmittedInLIFOOrder(t *testing.T) {
+	src := `
+module test
+@nogc
+@extern("first")
+fn first(): void
+
+@nogc
+@extern("second")
+fn second(): void
+
+@nogc
+fn run(): void {
+	defer first()
+	defer second()
+}
+`
+	ir := compileIR(t, src)
+	idxSecond := strings.Index(ir, "call $second()")
+	idxFirst := strings.Index(ir, "call $first()")
+	if idxSecond < 0 || idxFirst < 0 {
+		t.Fatalf("expected both deferred calls in IR\nIR:\n%s", ir)
+	}
+	if idxSecond > idxFirst {
+		t.Fatalf("expected deferred calls in LIFO order (second before first)\nIR:\n%s", ir)
+	}
+}
+
+func TestNoGCRejectsManagedMethodCall(t *testing.T) {
+	src := `
+module test
+class Foo {
+	x: i32
+	fn touch(self): void {}
+}
+
+@nogc
+fn bad(f: Foo): void {
+	f.touch()
+}
+`
+	file, err := parser.Parse(src)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	_, err = sema.Check(file)
+	if err == nil {
+		t.Fatal("expected @nogc error when calling non-@nogc method, got nil")
+	}
+	if !strings.Contains(err.Error(), "@nogc") {
+		t.Fatalf("expected error to mention @nogc, got: %v", err)
+	}
+}
