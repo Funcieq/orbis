@@ -68,6 +68,9 @@ int main(void) {
     orbis_gc_collect();
     assert(orbis_gc_live_objects() == 0);
 
-    printf("gc_test: PASS (auto collections=%lu)\n", (unsigned long)(orbis_gc_collections() - cols_before));
+    printf("gc_test: PASS (auto collections=%lu, heap=%lu KiB)\n",
+           (unsigned long)(orbis_gc_collections() - cols_before),
+           (unsigned long)(orbis_gc_heap_bytes() / 1024));
+    orbis_gc_init(); /* Release host test chunks cleanly for LSan */
     return 0;
 }

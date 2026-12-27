@@ -35,5 +35,6 @@ void orbis_gc_collect(void);
 uint64_t orbis_gc_live_bytes(void);
 uint64_t orbis_gc_live_objects(void);
 uint64_t orbis_gc_collections(void);
+uint64_t orbis_gc_heap_bytes(void);
 
 #endif /* ORBIS_GC_H */

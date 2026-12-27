@@ -3,28 +3,54 @@
 #ifdef ORBIS_HOST_TEST
 #include <stdio.h>
 #include <stdlib.h>
+
 static void gc_abort(const char *msg) {
     fprintf(stderr, "GC PANIC: %s\n", msg);
     abort();
 }
+
+static uint64_t gc_irq_save(void) { return 0; }
+static void gc_irq_restore(uint64_t flags) { (void)flags; }
 #else
 #include "io.h"
+#include "pmm.h"
+
 static void gc_abort(const char *msg) {
     orbis_panic(msg);
+}
+
+static uint64_t gc_irq_save(void) {
+    uint64_t rflags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(rflags) : : "memory");
+    return rflags;
+}
+
+static void gc_irq_restore(uint64_t rflags) {
+    if (rflags & (1ULL << 9)) {
+        __asm__ volatile ("sti" : : : "memory");
+    }
 }
 #endif
 
 #define GC_FLAG_MARKED        1ULL
-#define GC_HEAP_SIZE          (1024 * 1024) /* 1 MiB static kernel heap for v0.1 */
-#define GC_INITIAL_THRESHOLD  (64 * 1024)   /* Trigger automatic GC at 64 KiB */
+#define GC_CHUNK_PAGES        64ULL                  /* 256 KiB per PMM chunk */
+#define GC_PAGE_SIZE          4096ULL
+#define GC_DEFAULT_CHUNK_SIZE (GC_CHUNK_PAGES * GC_PAGE_SIZE)
+#define GC_INITIAL_THRESHOLD  (64ULL * 1024ULL)      /* Trigger automatic GC at 64 KiB */
+
+typedef struct GcChunk {
+    struct GcChunk *next;
+    uint64_t capacity;
+    uint64_t used;
+} GcChunk;
 
 GcFrame *orbis_gc_top = NULL;
 
-static uint8_t gc_heap[GC_HEAP_SIZE] __attribute__((aligned(16)));
-static size_t gc_bump = 0;
+static GcChunk *gc_chunks = NULL;
 static GcHeader *gc_objects = NULL;
 static GcHeader *gc_free_list = NULL;
 static uint64_t gc_live = 0;
+static uint64_t gc_heap_total = 0;
 static uint64_t gc_threshold = GC_INITIAL_THRESHOLD;
 static uint64_t gc_collections = 0;
 
@@ -39,14 +65,53 @@ static void zero_bytes(void *ptr, size_t n) {
     }
 }
 
+static GcChunk *alloc_chunk(uint64_t min_bytes) {
+    uint64_t needed = sizeof(GcChunk) + min_bytes;
+    uint64_t pages = (needed + GC_PAGE_SIZE - 1) / GC_PAGE_SIZE;
+    if (pages < GC_CHUNK_PAGES) {
+        pages = GC_CHUNK_PAGES;
+    }
+    uint64_t total_bytes = pages * GC_PAGE_SIZE;
+
+#ifdef ORBIS_HOST_TEST
+    GcChunk *chunk = (GcChunk *)malloc((size_t)total_bytes);
+    if (!chunk) {
+        return NULL;
+    }
+#else
+    uint64_t phys = orbis_pmm_alloc_pages(pages);
+    if (phys == 0) {
+        return NULL;
+    }
+    GcChunk *chunk = (GcChunk *)(phys + orbis_pmm_hhdm_offset());
+#endif
+    chunk->next = gc_chunks;
+    chunk->capacity = total_bytes - sizeof(GcChunk);
+    chunk->used = 0;
+    gc_chunks = chunk;
+    gc_heap_total += chunk->capacity;
+    return chunk;
+}
+
 void orbis_gc_init(void) {
+    uint64_t flags = gc_irq_save();
+#ifdef ORBIS_HOST_TEST
+    GcChunk *c = gc_chunks;
+    while (c) {
+        GcChunk *next = c->next;
+        free(c);
+        c = next;
+    }
+#endif
     orbis_gc_top = NULL;
-    gc_bump = 0;
+    gc_chunks = NULL;
     gc_objects = NULL;
     gc_free_list = NULL;
     gc_live = 0;
+    gc_heap_total = 0;
     gc_threshold = GC_INITIAL_THRESHOLD;
     gc_collections = 0;
+    gc_irq_restore(flags);
 }
 
 static GcHeader *try_reuse_free(uint64_t needed_payload) {
@@ -62,41 +127,18 @@ static GcHeader *try_reuse_free(uint64_t needed_payload) {
     return NULL;
 }
 
-void *orbis_gc_alloc(uint64_t size, const GcTypeInfo *type) {
-    uint64_t payload_size = align_up16(size == 0 ? 16 : size);
-
-    /* Automatically trigger collection when live bytes reach the threshold. */
-    if (gc_live + payload_size > gc_threshold) {
-        orbis_gc_collect();
+static GcHeader *try_bump_chunk(uint64_t total) {
+    if (!gc_chunks) {
+        return NULL;
     }
-
-    GcHeader *hdr = try_reuse_free(payload_size);
-
-    if (!hdr) {
-        uint64_t total = sizeof(GcHeader) + payload_size;
-        if (gc_bump + total > GC_HEAP_SIZE) {
-            orbis_gc_collect();
-            hdr = try_reuse_free(payload_size);
-        }
-        if (!hdr) {
-            if (gc_bump + total > GC_HEAP_SIZE) {
-                gc_abort("out of GC heap memory");
-            }
-            hdr = (GcHeader *)(gc_heap + gc_bump);
-            gc_bump += (size_t)total;
-            hdr->size = payload_size;
-        }
+    GcChunk *c = gc_chunks;
+    if (c->used + total <= c->capacity) {
+        uint8_t *base = (uint8_t *)(c + 1);
+        GcHeader *hdr = (GcHeader *)(base + c->used);
+        c->used += total;
+        return hdr;
     }
-
-    hdr->type = type;
-    hdr->flags = 0;
-    hdr->next = gc_objects;
-    gc_objects = hdr;
-    gc_live += hdr->size;
-
-    void *payload = (void *)(hdr + 1);
-    zero_bytes(payload, (size_t)hdr->size);
-    return payload;
+    return NULL;
 }
 
 static void mark_object(void *payload) {
@@ -122,7 +164,7 @@ static void mark_object(void *payload) {
     }
 }
 
-void orbis_gc_collect(void) {
+static void gc_collect_locked(void) {
     /* Mark phase: walk compiler-emitted shadow stack frames. */
     for (GcFrame *frame = orbis_gc_top; frame != NULL; frame = frame->prev) {
         for (uint64_t i = 0; i < frame->count; i++) {
@@ -155,18 +197,73 @@ void orbis_gc_collect(void) {
     gc_threshold = (next > GC_INITIAL_THRESHOLD) ? next : GC_INITIAL_THRESHOLD;
 }
 
+void orbis_gc_collect(void) {
+    uint64_t flags = gc_irq_save();
+    gc_collect_locked();
+    gc_irq_restore(flags);
+}
+
+void *orbis_gc_alloc(uint64_t size, const GcTypeInfo *type) {
+    uint64_t flags = gc_irq_save();
+    uint64_t payload_size = align_up16(size == 0 ? 16 : size);
+
+    /* Automatically trigger collection when live bytes reach the threshold. */
+    if (gc_live + payload_size > gc_threshold) {
+        gc_collect_locked();
+    }
+
+    GcHeader *hdr = try_reuse_free(payload_size);
+    if (!hdr) {
+        uint64_t total = sizeof(GcHeader) + payload_size;
+        hdr = try_bump_chunk(total);
+        if (!hdr) {
+            gc_collect_locked();
+            hdr = try_reuse_free(payload_size);
+        }
+        if (!hdr) {
+            if (!alloc_chunk(total)) {
+                gc_irq_restore(flags);
+                gc_abort("out of physical memory for GC heap");
+            }
+            hdr = try_bump_chunk(total);
+            if (!hdr) {
+                gc_irq_restore(flags);
+                gc_abort("GC chunk allocation failed");
+            }
+        }
+        hdr->size = payload_size;
+    }
+
+    hdr->type = type;
+    hdr->flags = 0;
+    hdr->next = gc_objects;
+    gc_objects = hdr;
+    gc_live += hdr->size;
+
+    void *payload = (void *)(hdr + 1);
+    zero_bytes(payload, (size_t)hdr->size);
+    gc_irq_restore(flags);
+    return payload;
+}
+
 uint64_t orbis_gc_live_bytes(void) {
     return gc_live;
+}
+
+uint64_t orbis_gc_live_objects(void) {
+    uint64_t flags = gc_irq_save();
+    uint64_t count = 0;
+    for (GcHeader *cur = gc_objects; cur != NULL; cur = cur->next) {
+        count++;
+    }
+    gc_irq_restore(flags);
+    return count;
 }
 
 uint64_t orbis_gc_collections(void) {
     return gc_collections;
 }
 
-uint64_t orbis_gc_live_objects(void) {
-    uint64_t count = 0;
-    for (GcHeader *cur = gc_objects; cur != NULL; cur = cur->next) {
-        count++;
-    }
-    return count;
+uint64_t orbis_gc_heap_bytes(void) {
+    return gc_heap_total;
 }
