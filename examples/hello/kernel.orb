@@ -7,6 +7,7 @@ import fs
 import gc
 import input
 import mem
+import rtc
 import serial
 import str
 import sys
@@ -93,6 +94,10 @@ fn print_help(): void {
     console.set_color(dim, bg)
     console.println("show milliseconds since boot")
     console.set_color(accent, bg)
+    console.print("  date    ")
+    console.set_color(dim, bg)
+    console.println("show UTC date and time (CMOS RTC)")
+    console.set_color(accent, bg)
     console.print("  echo    ")
     console.set_color(dim, bg)
     console.println("print text back to the console")
@@ -163,6 +168,18 @@ fn handle_write_cmd(rest: string): void {
     }
 }
 
+fn pad2(v: u64): string {
+    if v < 10 {
+        return "0" + fmt.u64(v)
+    }
+    return fmt.u64(v)
+}
+
+fn format_date(): string {
+    return fmt.u64(rtc.year()) + "-" + pad2(rtc.month()) + "-" + pad2(rtc.day()) +
+        " " + pad2(rtc.hour()) + ":" + pad2(rtc.minute()) + ":" + pad2(rtc.second()) + " UTC"
+}
+
 fn run_shell(): void {
     let bg = fb.rgb(0, 0, 0)
     let fg = fb.rgb(229, 229, 229)
@@ -203,6 +220,9 @@ fn run_shell(): void {
             }
             "uptime" => {
                 console.println("Uptime: " + fmt.u64(time.uptime_ms()) + " ms")
+            }
+            "date" => {
+                console.println(format_date())
             }
             "ls" => {
                 list_files()
@@ -330,6 +350,7 @@ fn kmain(): void {
     serial.write(" ms\n")
 
     verify_vmm()
+    serial.writeln("RTC: " + format_date())
 
     run_shell()
 }
