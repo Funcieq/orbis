@@ -15,7 +15,10 @@ typedef struct InterruptFrame {
     uint64_t ss;
 } __attribute__((packed)) InterruptFrame;
 
+typedef uint64_t (*OrbisSyscallHandler)(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5);
+
 void orbis_interrupts_init(void);
+void orbis_set_syscall_handler(OrbisSyscallHandler handler);
 void orbis_isr_dispatch(InterruptFrame *frame);
 void orbis_test_div0(void);
 uint64_t orbis_timer_ticks(void);

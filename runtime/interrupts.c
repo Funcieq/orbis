@@ -21,6 +21,11 @@ static inline void port_outb(uint16_t port, uint8_t val) {
 }
 
 static volatile uint64_t pit_ticks = 0;
+static OrbisSyscallHandler custom_syscall_handler = 0;
+
+void orbis_set_syscall_handler(OrbisSyscallHandler handler) {
+    custom_syscall_handler = handler;
+}
 
 struct gdt_ptr {
     uint16_t limit;
@@ -240,13 +245,20 @@ void orbis_isr_dispatch(InterruptFrame *frame) {
         return;
     }
     if (frame->vector == 0x80) {
+        if (custom_syscall_handler) {
+            frame->rax = custom_syscall_handler(
+                frame->rax, frame->rdi, frame->rsi,
+                frame->rdx, frame->r10, frame->r8
+            );
+            return;
+        }
         switch (frame->rax) {
-        case 1: /* SYS_WRITE(const char *msg) */
+        case 1: /* Default demo SYS_WRITE(const char *msg) */
             orbis_serial_write((const char *)frame->rdi);
             orbis_console_print((const char *)frame->rdi);
             frame->rax = 0;
             return;
-        case 2: /* SYS_EXIT(int code) */
+        case 2: /* Default demo SYS_EXIT(int code) */
             orbis_usermode_return((int)frame->rdi);
             return;
         default:
