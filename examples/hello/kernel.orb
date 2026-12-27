@@ -4,6 +4,7 @@ import console
 import fb
 import gc
 import input
+import mem
 import serial
 import sys
 
@@ -50,6 +51,17 @@ fn print_gc_stats(): void {
     console.println("")
 }
 
+@nogc
+fn print_mem_stats(): void {
+    console.print("RAM usable: ")
+    console.print_u64(mem.total_mb())
+    console.print(" MiB, free: ")
+    console.print_u64(mem.free_mb())
+    console.print(" MiB, used: ")
+    console.print_u64(mem.used_kb())
+    console.println(" KiB")
+}
+
 fn run_shell(): void {
     let bg = fb.rgb(15, 23, 42)
     let fg = fb.rgb(226, 232, 240)
@@ -70,7 +82,7 @@ fn run_shell(): void {
         if cmd == "" {
             // Ignore empty line
         } else if cmd == "help" {
-            console.println("Commands: help, ver, fb, gc, clear, crash, halt")
+            console.println("Commands: help, ver, fb, mem, gc, clear, crash, halt")
         } else if cmd == "ver" {
             console.println("Orbis OS v0.6 (QBE + Limine + precise shadow-stack GC)")
         } else if cmd == "fb" {
@@ -81,6 +93,8 @@ fn run_shell(): void {
             console.println("")
         } else if cmd == "gc" {
             print_gc_stats()
+        } else if cmd == "mem" {
+            print_mem_stats()
         } else if cmd == "clear" {
             console.clear()
             fb.fill_rect(0, 0, fb.width() as u32, 8, accent)
@@ -117,6 +131,12 @@ fn kmain(): void {
     console.println("")
 
     serial.writeln("Orbis OS v0.6 booting...")
+    serial.write("RAM usable: ")
+    serial.write_u64(mem.total_mb())
+    serial.write(" MiB, free: ")
+    serial.write_u64(mem.free_mb())
+    serial.write(" MiB\n")
+    print_mem_stats()
 
     let g = new Greeter()
     g.msg = "Hello from Orbis managed heap!"
