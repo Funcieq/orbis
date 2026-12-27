@@ -387,6 +387,7 @@ fn kmain(): void {
     serial.write(" ms\n")
 
     verify_vmm()
+    sys.usermode_demo()
     sched.demo()
     serial.writeln("RTC: " + format_date())
     serial.writeln("PCI devices: " + fmt.u64(pci.count()))
