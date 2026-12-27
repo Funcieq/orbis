@@ -1,4 +1,5 @@
 ORBISC      := build/orbisc
+ORBIS_CLI   := build/orbis
 KERNEL_SRC  := examples/hello/kernel.orb
 KERNEL_SSA  := build/kernel.ssa
 KERNEL_ASM  := build/kernel.s
@@ -30,7 +31,7 @@ RUNTIME_OBJS := $(patsubst runtime/%.c,build/rt_%.o,$(RUNTIME_SRCS)) \
 LDFLAGS := -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 \
 	--gc-sections -T runtime/linker.ld
 
-.PHONY: all orbisc runtime iso run test test-gc clean
+.PHONY: all orbisc orbis-cli runtime iso run test test-gc clean
 
 all: iso
 
@@ -41,6 +42,11 @@ $(ORBISC): build $(shell find cmd internal -name '*.go' 2>/dev/null)
 	go build -o $(ORBISC) ./cmd/orbisc
 
 orbisc: $(ORBISC)
+
+$(ORBIS_CLI): build cmd/orbis/main.go
+	go build -o $(ORBIS_CLI) ./cmd/orbis
+
+orbis-cli: $(ORBIS_CLI)
 
 build/rt_%.o: runtime/%.c runtime/gc.h runtime/io.h runtime/fb.h runtime/console.h runtime/font8x16.h runtime/keyboard.h runtime/interrupts.h runtime/pmm.h runtime/limine.h | build
 	$(CC) $(RUNTIME_CFLAGS) -c $< -o $@
