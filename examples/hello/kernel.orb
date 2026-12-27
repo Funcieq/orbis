@@ -11,6 +11,7 @@ import serial
 import str
 import sys
 import time
+import vmm
 
 class Box<T> {
     item: T
@@ -254,6 +255,37 @@ fn run_shell(): void {
     }
 }
 
+@nogc
+fn verify_vmm(): void {
+    let phys = mem.alloc_page()
+    let virt: u64 = 0xFFFFFFFF90000000
+    if phys == 0 {
+        serial.writeln("VMM FAIL: alloc_page")
+        return
+    }
+    if !vmm.map(virt, phys, vmm.flag_write()) {
+        mem.free_page(phys)
+        serial.writeln("VMM FAIL: map")
+        return
+    }
+    let ptr: *volatile u64 = virt as *volatile u64;
+    let magic: u64 = 0x123456789ABCDEF0;
+    *ptr = magic
+    let got = *ptr
+    let translated = vmm.virt_to_phys(virt)
+    vmm.unmap(virt)
+    let after = vmm.virt_to_phys(virt)
+    mem.free_page(phys)
+
+    if got == magic && translated == phys && after == 0 {
+        serial.writeln("VMM OK")
+        console.println("Status: VMM OK (4-level paging)")
+    } else {
+        serial.writeln("VMM FAIL")
+        console.println("Status: VMM FAIL")
+    }
+}
+
 @entry
 fn kmain(): void {
     let bg = fb.rgb(0, 0, 0)
@@ -296,6 +328,8 @@ fn kmain(): void {
     serial.write("PIT IRQ0 uptime: ")
     serial.write_u64(time.uptime_ms())
     serial.write(" ms\n")
+
+    verify_vmm()
 
     run_shell()
 }
