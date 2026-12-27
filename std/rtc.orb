@@ -1,0 +1,25 @@
+module rtc
+
+@nogc
+@extern("orbis_rtc_year")
+fn year(): u64
+
+@nogc
+@extern("orbis_rtc_month")
+fn month(): u64
+
+@nogc
+@extern("orbis_rtc_day")
+fn day(): u64
+
+@nogc
+@extern("orbis_rtc_hour")
+fn hour(): u64
+
+@nogc
+@extern("orbis_rtc_minute")
+fn minute(): u64
+
+@nogc
+@extern("orbis_rtc_second")
+fn second(): u64
