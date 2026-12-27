@@ -976,6 +976,26 @@ func (c *Checker) checkStmt(st ast.Stmt) error {
 			return err
 		}
 		for _, arm := range s.Arms {
+			if arm.IsResultArm {
+				if st.Kind != KindResult {
+					return fmt.Errorf("%s: Ok/Err pattern requires Result<T, E> subject, got %s", arm.Pos, st)
+				}
+				bindType := st.ErrType
+				if arm.IsResultOk {
+					bindType = st.OkType
+				}
+				if bindType.IsGC() {
+					c.curFunc.HasGCLocal = true
+				}
+				c.pushScope()
+				c.defineVar(arm.ResultBind, bindType, false)
+				err = c.checkBlock(arm.Body)
+				c.popScope()
+				if err != nil {
+					return err
+				}
+				continue
+			}
 			if !arm.IsWildcard {
 				pt, err := c.checkExpr(arm.Pattern)
 				if err != nil {

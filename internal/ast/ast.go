@@ -228,10 +228,13 @@ func (*ForEachStmt) stmtNode() {}
 
 // MatchArm is a single arm of a `match` statement.
 type MatchArm struct {
-	IsWildcard bool
-	Pattern    Expr
-	Body       *Block
-	Pos        lexer.Pos
+	IsWildcard  bool
+	IsResultArm bool
+	IsResultOk  bool
+	ResultBind  string
+	Pattern     Expr
+	Body        *Block
+	Pos         lexer.Pos
 }
 
 // MatchStmt represents `match subject { pat => { ... }, _ => { ... } }`.

@@ -139,6 +139,20 @@ func cloneStmt(st ast.Stmt, subst map[string]*ast.TypeRef) ast.Stmt {
 			Body:     cloneBlock(s.Body, subst),
 			Pos:      s.Pos,
 		}
+	case *ast.MatchStmt:
+		arms := make([]ast.MatchArm, len(s.Arms))
+		for i, a := range s.Arms {
+			arms[i] = ast.MatchArm{
+				IsWildcard:  a.IsWildcard,
+				IsResultArm: a.IsResultArm,
+				IsResultOk:  a.IsResultOk,
+				ResultBind:  a.ResultBind,
+				Pattern:     cloneExpr(a.Pattern, subst),
+				Body:        cloneBlock(a.Body, subst),
+				Pos:         a.Pos,
+			}
+		}
+		return &ast.MatchStmt{Subject: cloneExpr(s.Subject, subst), Arms: arms, Pos: s.Pos}
 	case *ast.ExprStmt:
 		return &ast.ExprStmt{Expr: cloneExpr(s.Expr, subst), Pos: s.Pos}
 	case *ast.DeferStmt:

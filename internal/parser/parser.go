@@ -576,6 +576,20 @@ func (p *Parser) parseStmt() (ast.Stmt, error) {
 			if p.cur().Kind == lexer.Ident && p.cur().Text == "_" {
 				p.advance()
 				arm.IsWildcard = true
+			} else if p.cur().Kind == lexer.Ident && (p.cur().Text == "Ok" || p.cur().Text == "Err") &&
+				p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].Kind == lexer.LParen {
+				arm.IsResultArm = true
+				arm.IsResultOk = p.cur().Text == "Ok"
+				p.advance() // Ok/Err
+				p.advance() // '('
+				bindTok, err := p.expect(lexer.Ident)
+				if err != nil {
+					return nil, err
+				}
+				arm.ResultBind = bindTok.Text
+				if _, err := p.expect(lexer.RParen); err != nil {
+					return nil, err
+				}
 			} else {
 				pat, err := p.parseExpr()
 				if err != nil {

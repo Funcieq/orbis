@@ -242,9 +242,25 @@ func (e *emitter) countGCSlots(fn *sema.FuncInfo) int {
 				walk(s.Body)
 			case *ast.MatchStmt:
 				walkExpr(s.Subject)
-				for _, arm := range s.Arms {
-					walkExpr(arm.Pattern)
-					walk(arm.Body)
+				if st, ok := e.cf.ExprTypes[s.Subject]; ok && st.Kind == sema.KindResult {
+					for _, arm := range s.Arms {
+						if arm.IsResultArm {
+							bt := st.ErrType
+							if arm.IsResultOk {
+								bt = st.OkType
+							}
+							if bt != nil && bt.IsGC() {
+								n++
+							}
+						}
+						walkExpr(arm.Pattern)
+						walk(arm.Body)
+					}
+				} else {
+					for _, arm := range s.Arms {
+						walkExpr(arm.Pattern)
+						walk(arm.Body)
+					}
 				}
 			}
 		}
@@ -654,6 +670,18 @@ func (e *emitter) emitStmt(st ast.Stmt) error {
 			if arm.IsWildcard {
 				hasWildcard = true
 				e.out.WriteString(fmt.Sprintf("\tjmp %s\n", bodyLbl))
+			} else if arm.IsResultArm {
+				cur := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", cur, subjSlot.addr))
+				tag := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =w loadub %s\n", tag, cur))
+				wantTag := 0
+				if arm.IsResultOk {
+					wantTag = 1
+				}
+				cmp := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =w ceqw %s, %d\n", cmp, tag, wantTag))
+				e.out.WriteString(fmt.Sprintf("\tjnz %s, %s, %s\n", cmp, bodyLbl, nextLbl))
 			} else {
 				cur := e.tmp()
 				e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", cur, qt, loadOp, subjSlot.addr))
@@ -673,6 +701,21 @@ func (e *emitter) emitStmt(st ast.Stmt) error {
 			}
 
 			e.out.WriteString(bodyLbl + "\n")
+			if arm.IsResultArm {
+				fieldName := "err"
+				if arm.IsResultOk {
+					fieldName = "ok"
+				}
+				field, _ := subjType.FieldByName(fieldName)
+				cur := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", cur, subjSlot.addr))
+				faddr := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =l add %s, %d\n", faddr, cur, field.Offset))
+				fval := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", fval, qbeType(field.Type), qbeLoadOp(field.Type), faddr))
+				bindSlot := e.allocLocal(arm.ResultBind, field.Type, e.gcFrame != "" && field.Type.IsGC())
+				e.emitStoreLocal(bindSlot, fval)
+			}
 			e.curIsTerm = false
 			if err := e.emitBlock(arm.Body); err != nil {
 				return err
