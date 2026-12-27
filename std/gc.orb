@@ -11,3 +11,7 @@ fn gc_live_objects(): u64
 @nogc
 @extern("orbis_gc_live_bytes")
 fn gc_live_bytes(): u64
+
+@nogc
+@extern("orbis_gc_collections")
+fn gc_collections(): u64
