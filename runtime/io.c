@@ -57,6 +57,23 @@ void orbis_serial_write_u64(uint64_t val) {
     }
 }
 
+int orbis_str_eq(const char *a, const char *b) {
+    if (a == b) {
+        return 1;
+    }
+    if (!a || !b) {
+        return 0;
+    }
+    while (*a && *b) {
+        if (*a != *b) {
+            return 0;
+        }
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
 void orbis_halt(void) {
     for (;;) {
         __asm__ volatile ("cli; hlt");

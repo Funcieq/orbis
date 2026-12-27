@@ -226,3 +226,17 @@ func TestStdlibImportLoader(t *testing.T) {
 		}
 	}
 }
+
+func TestStringEqualityCallsRuntime(t *testing.T) {
+	src := `
+module test
+@nogc
+fn is_help(s: string): bool {
+	return s == "help"
+}
+`
+	ir := compileIR(t, src)
+	if !strings.Contains(ir, "call $orbis_str_eq(") {
+		t.Fatalf("expected string equality to call $orbis_str_eq\nIR:\n%s", ir)
+	}
+}

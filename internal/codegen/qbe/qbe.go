@@ -650,6 +650,16 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if lt.Kind == sema.KindString && rt.Kind == sema.KindString && (ex.Op == lexer.EqEq || ex.Op == lexer.BangEq) {
+			eq := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =w call $orbis_str_eq(l %s, l %s)\n", eq, lv, rv))
+			if ex.Op == lexer.BangEq {
+				ne := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =w ceqw %s, 0\n", ne, eq))
+				return ne, nil
+			}
+			return eq, nil
+		}
 		resType := e.cf.ExprTypes[ex]
 		opType := qbeType(resType)
 		if ex.Op == lexer.EqEq || ex.Op == lexer.BangEq || ex.Op == lexer.Lt || ex.Op == lexer.LtEq || ex.Op == lexer.Gt || ex.Op == lexer.GtEq {
