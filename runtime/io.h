@@ -7,6 +7,7 @@ void orbis_serial_init(void);
 void orbis_serial_putc(char c);
 void orbis_serial_write(const char *s);
 void orbis_serial_write_u64(uint64_t val);
+void orbis_serial_write_hex64(uint64_t val);
 int orbis_str_eq(const char *a, const char *b);
 void orbis_panic(const char *msg);
 void orbis_halt(void);

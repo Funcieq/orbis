@@ -57,6 +57,14 @@ void orbis_serial_write_u64(uint64_t val) {
     }
 }
 
+void orbis_serial_write_hex64(uint64_t val) {
+    static const char hex[] = "0123456789ABCDEF";
+    orbis_serial_write("0x");
+    for (int i = 60; i >= 0; i -= 4) {
+        orbis_serial_putc(hex[(val >> i) & 0xFULL]);
+    }
+}
+
 int orbis_str_eq(const char *a, const char *b) {
     if (a == b) {
         return 1;

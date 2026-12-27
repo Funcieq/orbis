@@ -236,3 +236,11 @@ void orbis_console_print_u64(uint64_t val) {
         orbis_console_putc(buf[--i]);
     }
 }
+
+void orbis_console_print_hex64(uint64_t val) {
+    static const char hex[] = "0123456789ABCDEF";
+    orbis_console_print("0x");
+    for (int i = 60; i >= 0; i -= 4) {
+        orbis_console_putc(hex[(val >> i) & 0xFULL]);
+    }
+}

@@ -11,5 +11,6 @@ void orbis_console_putc(char c);
 void orbis_console_print(const char *s);
 void orbis_console_println(const char *s);
 void orbis_console_print_u64(uint64_t val);
+void orbis_console_print_hex64(uint64_t val);
 
 #endif /* ORBIS_CONSOLE_H */
