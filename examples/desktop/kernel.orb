@@ -204,6 +204,109 @@ fn show_sysmon(): void {
     console.println("")
 }
 
+fn draw_desktop_scene(
+    c: Canvas,
+    wx: i32, wy: i32, ww: i32, wh: i32,
+    f_big: *u8, f_ui: *u8,
+    btn_clear: Button, btn_exit: Button,
+    h_clear: bool, h_exit: bool,
+    bar_ram: ProgressBar, bar_gc: ProgressBar,
+    active_col: u32
+): void {
+    let w = c.width
+    let h = c.height
+    let accent = fb.rgb(56, 189, 248)
+    let emerald = fb.rgb(74, 222, 128)
+    let amber = fb.rgb(250, 204, 21)
+    let rose = fb.rgb(244, 114, 182)
+    let win_bg = fb.rgb(17, 24, 39)
+    let win_bar = fb.rgb(26, 35, 52)
+    let card_bg = fb.rgb(24, 33, 50)
+    let border = fb.rgb(56, 72, 98)
+    let dim = fb.rgb(148, 163, 184)
+    let text = fb.rgb(241, 245, 249)
+
+    // Smooth vertical gradient wallpaper
+    c.fill_gradient_v(0, 0, w, h, fb.rgb(10, 16, 32), fb.rgb(22, 43, 77))
+
+    // Floating rounded top status bar pill
+    c.fill_rounded_rect(14, 10, w - 28, 30, 10, fb.rgb(15, 23, 42))
+    c.draw_rounded_rect(14, 10, w - 28, 30, 10, fb.rgb(51, 65, 85))
+    c.fill_circle(30, 25, 4, emerald)
+    c.draw_string(f_ui, 42, 21, "NovaOS", text, 1)
+    let clk = format_date()
+    let clk_w = c.measure_width(f_ui, clk, 1)
+    c.draw_string(f_ui, (w - clk_w) / 2, 21, clk, dim, 1)
+    let right_info = "{smp.online_count()} CPU  |  {mem.total_mb()} MiB"
+    let ri_w = c.measure_width(f_ui, right_info, 1)
+    c.draw_string(f_ui, w - ri_w - 28, 21, right_info, accent, 1)
+
+    // Main rounded window with soft drop shadow
+    c.draw_window(wx, wy, ww, wh, 32, win_bg, win_bar, border)
+    let title = "NovaOS Studio"
+    let tw = c.measure_width(f_ui, title, 1)
+    c.draw_string(f_ui, wx + (ww - tw) / 2, wy + 12, title, dim, 1)
+
+    // Hero title
+    c.draw_string(f_big, wx + 28, wy + 48, "NovaOS", text, 2)
+    c.draw_string(f_ui, wx + 28, wy + 86, "Rounded Canvas UI  |  SMP {smp.online_count()}/{smp.cpu_count()}  |  Pure-Orbis Drivers", dim, 1)
+
+    // Left system stats card
+    let card_x = wx + 28
+    let card_y = wy + 110
+    let card_w = 220
+    let card_h = wh - 178
+    c.fill_rounded_rect(card_x, card_y, card_w, card_h, 10, card_bg)
+    c.draw_rounded_rect(card_x, card_y, card_w, card_h, 10, fb.rgb(44, 58, 82))
+    c.draw_string(f_ui, card_x + 14, card_y + 14, "SYSTEM", accent, 1)
+    c.draw_string(f_ui, card_x + 14, card_y + 38, "RAM Usage", dim, 1)
+    bar_ram.draw(c)
+    c.draw_string(f_ui, card_x + 14, card_y + 78, "GC Heap", dim, 1)
+    bar_gc.draw(c)
+    c.draw_string(f_ui, card_x + 14, card_y + 120, "Paging: {vmm.levels()}-lvl", text, 1)
+    c.draw_string(f_ui, card_x + 14, card_y + 138, "PCI: {pci.count()} devices", text, 1)
+
+    // Brush color swatches inside stats card
+    c.draw_string(f_ui, card_x + 14, card_y + 170, "BRUSH COLOR", dim, 1)
+    let sw_y = card_y + 188
+    c.fill_circle(card_x + 28, sw_y, 10, emerald)
+    c.fill_circle(card_x + 60, sw_y, 10, accent)
+    c.fill_circle(card_x + 92, sw_y, 10, amber)
+    c.fill_circle(card_x + 124, sw_y, 10, rose)
+    if active_col == emerald {
+        c.draw_circle(card_x + 28, sw_y, 13, text)
+    } else if active_col == accent {
+        c.draw_circle(card_x + 60, sw_y, 13, text)
+    } else if active_col == amber {
+        c.draw_circle(card_x + 92, sw_y, 13, text)
+    } else {
+        c.draw_circle(card_x + 124, sw_y, 13, text)
+    }
+
+    // Right rounded drawing pad
+    let pad_x = card_x + card_w + 18
+    let pad_y = card_y
+    let pad_w = ww - (pad_x - wx) - 28
+    let pad_h = card_h
+    c.fill_rounded_rect(pad_x, pad_y, pad_w, pad_h, 10, fb.rgb(12, 18, 30))
+    c.draw_rounded_rect(pad_x, pad_y, pad_w, pad_h, 10, fb.rgb(51, 65, 85))
+    c.draw_string(f_ui, pad_x + 14, pad_y + 14, "Draw here with left mouse button", fb.rgb(71, 85, 105), 1)
+
+    btn_clear.draw(c, h_clear)
+    btn_exit.draw(c, h_exit)
+
+    // Floating rounded bottom dock pill
+    let dock_w = 180
+    let dock_h = 34
+    let dock_x = (w - dock_w) / 2
+    let dock_y = h - dock_h - 14
+    c.fill_rounded_rect(dock_x, dock_y, dock_w, dock_h, 17, fb.rgb(15, 23, 42))
+    c.draw_rounded_rect(dock_x, dock_y, dock_w, dock_h, 17, fb.rgb(51, 65, 85))
+    c.fill_rounded_rect(dock_x + 22, dock_y + 7, 20, 20, 6, accent)
+    c.fill_rounded_rect(dock_x + 80, dock_y + 7, 20, 20, 6, emerald)
+    c.fill_rounded_rect(dock_x + 138, dock_y + 7, 20, 20, 6, amber)
+}
+
 fn show_gui_demo(): void {
     let c = canvas.create()
     if !c.valid() {
@@ -212,50 +315,51 @@ fn show_gui_demo(): void {
     }
     defer c.destroy()
 
-    let desktop = fb.rgb(15, 23, 42)
-    let win_bg = fb.rgb(24, 34, 53)
-    let win_bar = fb.rgb(30, 41, 59)
-    let border = fb.rgb(56, 189, 248)
-    let brush = fb.rgb(74, 222, 128)
-    let cursor_col = fb.rgb(255, 255, 255)
-
-    // Render base desktop + window once into a persistent layer using direct draw.
     let w = c.width
     let h = c.height
-    let wx = w / 8
-    let wy = h / 8
-    let ww = (w * 3) / 4
-    let wh = (h * 3) / 4
+    let wx = w / 10
+    let wy = 62
+    let ww = w - (w / 5)
+    let wh = h - 130
+    let card_x = wx + 28
+    let card_y = wy + 110
+    let sw_y = card_y + 188
+    let pad_x = card_x + 220 + 18
+    let pad_y = card_y
+    let pad_w = ww - (pad_x - wx) - 28
+    let pad_h = wh - 178
 
+    let emerald = fb.rgb(74, 222, 128)
+    let accent = fb.rgb(56, 189, 248)
+    let amber = fb.rgb(250, 204, 21)
+    let rose = fb.rgb(244, 114, 182)
     let f_big = font.default()
     let f_ui = font.compact()
-    let btn_clear = ui.button(wx + 28, wy + wh - 46, 90, 26, "Clear", f_ui)
-    let btn_exit = ui.button(wx + 128, wy + wh - 46, 90, 26, "Exit", f_ui)
-    btn_exit.border = fb.rgb(248, 113, 113)
-    let bar_ram = ui.progress_bar(wx + 28, wy + 132, 220, 12, mem.used_bytes(), mem.total_bytes(), brush)
-    let lbl_ram = ui.label(wx + 28, wy + 120, "RAM Usage", fb.rgb(148, 163, 184), f_ui, 1)
 
-    c.clear(desktop)
-    c.draw_window(wx, wy, ww, wh, 26, win_bg, win_bar, border)
-    c.draw_string(f_ui, wx + 60, wy + 9, "NovaOS Canvas  |  std/ui + font8x16 + font8x8", fb.rgb(226, 232, 240), 1)
-    c.draw_string(f_big, wx + 28, wy + 52, "Hello, Orbis!", border, 2)
-    c.draw_string(f_ui, wx + 28, wy + 94, "Left-click: draw | Clear button | Exit / Right-click", fb.rgb(148, 163, 184), 1)
-    lbl_ram.draw(c)
-    bar_ram.draw(c)
-    btn_clear.draw(c, false)
-    btn_exit.draw(c, false)
-    c.draw_circle(wx + ww - 60, wy + wh - 60, 28, fb.rgb(56, 189, 248))
+    let btn_clear = ui.button(wx + 28, wy + wh - 48, 96, 28, "Clear", f_ui)
+    btn_clear.bg = fb.rgb(30, 41, 59)
+    btn_clear.hover_bg = fb.rgb(45, 62, 88)
+    let btn_exit = ui.button(wx + 134, wy + wh - 48, 96, 28, "Exit", f_ui)
+    btn_exit.bg = fb.rgb(42, 24, 34)
+    btn_exit.hover_bg = fb.rgb(72, 34, 48)
+    btn_exit.border = fb.rgb(248, 113, 113)
+
+    let bar_ram = ui.progress_bar(card_x + 14, card_y + 52, 192, 12, mem.used_bytes(), mem.total_bytes(), emerald)
+    let bar_gc = ui.progress_bar(card_x + 14, card_y + 92, 192, 12, gc.live_bytes(), gc.heap_bytes(), accent)
+
+    var brush = emerald
+    draw_desktop_scene(c, wx, wy, ww, wh, f_big, f_ui, btn_clear, btn_exit, false, false, bar_ram, bar_gc, brush)
     c.display()
 
+    let pad_rect = ui.rect(pad_x + 6, pad_y + 6, pad_w - 12, pad_h - 12)
     var last_x = mouse.x()
     var last_y = mouse.y()
     var was_left = false
     var last_h_clear = false
     var last_h_exit = false
     var running = true
-    fb.fill_rect(last_x as u32, last_y as u32, 8, 8, cursor_col)
+    fb.fill_rect(last_x as u32, last_y as u32, 10, 10, fb.rgb(255, 255, 255))
 
-    // Loop until Exit button or right-click returns to the shell using dirty-rect updates.
     while running && !mouse.right() {
         let mx = mouse.x()
         let my = mouse.y()
@@ -267,35 +371,49 @@ fn show_gui_demo(): void {
         if btn_exit.clicked(mx, my, left, was_left) {
             running = false
         } else if btn_clear.clicked(mx, my, left, was_left) {
-            c.clear(desktop)
-            c.draw_window(wx, wy, ww, wh, 26, win_bg, win_bar, border)
-            c.draw_string(f_ui, wx + 60, wy + 9, "NovaOS Canvas  |  std/ui + font8x16 + font8x8", fb.rgb(226, 232, 240), 1)
-            c.draw_string(f_big, wx + 28, wy + 52, "Hello, Orbis!", border, 2)
-            c.draw_string(f_ui, wx + 28, wy + 94, "Left-click: draw | Clear button | Exit / Right-click", fb.rgb(148, 163, 184), 1)
-            lbl_ram.draw(c)
-            bar_ram.draw(c)
-            btn_clear.draw(c, h_clear)
-            btn_exit.draw(c, h_exit)
-            c.draw_circle(wx + ww - 60, wy + wh - 60, 28, fb.rgb(56, 189, 248))
+            draw_desktop_scene(c, wx, wy, ww, wh, f_big, f_ui, btn_clear, btn_exit, h_clear, h_exit, bar_ram, bar_gc, brush)
             c.display()
-            fb.fill_rect(mx as u32, my as u32, 8, 8, cursor_col)
-        } else if moved || left || h_clear != last_h_clear || h_exit != last_h_exit {
-            if moved {
-                c.display_rect(last_x, last_y, 8, 8)
+            fb.fill_rect(mx as u32, my as u32, 10, 10, fb.rgb(255, 255, 255))
+        } else {
+            // Color swatch click check
+            if left && !was_left && my >= sw_y - 12 && my <= sw_y + 12 {
+                var changed = false
+                if mx >= card_x + 16 && mx <= card_x + 40 {
+                    brush = emerald
+                    changed = true
+                } else if mx >= card_x + 48 && mx <= card_x + 72 {
+                    brush = accent
+                    changed = true
+                } else if mx >= card_x + 80 && mx <= card_x + 104 {
+                    brush = amber
+                    changed = true
+                } else if mx >= card_x + 112 && mx <= card_x + 136 {
+                    brush = rose
+                    changed = true
+                }
+                if changed {
+                    draw_desktop_scene(c, wx, wy, ww, wh, f_big, f_ui, btn_clear, btn_exit, h_clear, h_exit, bar_ram, bar_gc, brush)
+                    c.display()
+                }
             }
-            if h_clear != last_h_clear {
-                btn_clear.draw(c, h_clear)
-                c.display_rect(btn_clear.bounds.x, btn_clear.bounds.y, btn_clear.bounds.w, btn_clear.bounds.h)
+            if moved || left || h_clear != last_h_clear || h_exit != last_h_exit {
+                if moved {
+                    c.display_rect(last_x, last_y, 10, 10)
+                }
+                if h_clear != last_h_clear {
+                    btn_clear.draw(c, h_clear)
+                    c.display_rect(btn_clear.bounds.x, btn_clear.bounds.y, btn_clear.bounds.w, btn_clear.bounds.h)
+                }
+                if h_exit != last_h_exit {
+                    btn_exit.draw(c, h_exit)
+                    c.display_rect(btn_exit.bounds.x, btn_exit.bounds.y, btn_exit.bounds.w, btn_exit.bounds.h)
+                }
+                if left && pad_rect.contains(mx, my) {
+                    c.fill_circle(mx, my, 4, brush)
+                    c.display_rect(mx - 5, my - 5, 11, 11)
+                }
+                fb.fill_rect(mx as u32, my as u32, 10, 10, fb.rgb(255, 255, 255))
             }
-            if h_exit != last_h_exit {
-                btn_exit.draw(c, h_exit)
-                c.display_rect(btn_exit.bounds.x, btn_exit.bounds.y, btn_exit.bounds.w, btn_exit.bounds.h)
-            }
-            if left && !h_clear && !h_exit {
-                c.fill_circle(mx, my, 4, brush)
-                c.display_rect(mx - 5, my - 5, 11, 11)
-            }
-            fb.fill_rect(mx as u32, my as u32, 8, 8, cursor_col)
         }
         last_x = mx
         last_y = my
