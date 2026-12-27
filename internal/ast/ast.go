@@ -348,6 +348,17 @@ type IndexExpr struct {
 func (*IndexExpr) exprNode()          {}
 func (e *IndexExpr) GetPos() lexer.Pos { return e.Pos }
 
+// SliceExpr slices an array: `obj[start..end]`.
+type SliceExpr struct {
+	Object Expr
+	Start  Expr
+	End    Expr
+	Pos    lexer.Pos
+}
+
+func (*SliceExpr) exprNode()          {}
+func (e *SliceExpr) GetPos() lexer.Pos { return e.Pos }
+
 // CallExpr represents a function call: `callee[<TypeArgs>](args...)`.
 type CallExpr struct {
 	Callee   Expr

@@ -1063,6 +1063,33 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 		}
 		return objType.Elem, nil
 
+	case *ast.SliceExpr:
+		if c.curFunc.IsNoGC {
+			return nil, fmt.Errorf("%s: cannot slice array inside @nogc function %q", e.Pos, c.curFunc.Decl.Name)
+		}
+		objType, err := c.checkExpr(e.Object)
+		if err != nil {
+			return nil, err
+		}
+		if objType.Kind != KindArray {
+			return nil, fmt.Errorf("%s: cannot slice non-array type %s", e.Pos, objType)
+		}
+		st, err := c.checkExpr(e.Start)
+		if err != nil {
+			return nil, err
+		}
+		if !st.IsInteger() {
+			return nil, fmt.Errorf("%s: slice start must be integer, got %s", e.Start.GetPos(), st)
+		}
+		et, err := c.checkExpr(e.End)
+		if err != nil {
+			return nil, err
+		}
+		if !et.IsInteger() {
+			return nil, fmt.Errorf("%s: slice end must be integer, got %s", e.End.GetPos(), et)
+		}
+		return objType, nil
+
 	case *ast.NewExpr:
 		if c.curFunc.IsNoGC {
 			return nil, fmt.Errorf("%s: cannot allocate class %q inside @nogc function %q", e.Pos, e.TypeName, c.curFunc.Decl.Name)

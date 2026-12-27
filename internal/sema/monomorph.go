@@ -174,6 +174,8 @@ func cloneExpr(expr ast.Expr, subst map[string]*ast.TypeRef) ast.Expr {
 		return &ast.ArrayLit{Elems: elems, Pos: e.Pos}
 	case *ast.IndexExpr:
 		return &ast.IndexExpr{Object: cloneExpr(e.Object, subst), Index: cloneExpr(e.Index, subst), Pos: e.Pos}
+	case *ast.SliceExpr:
+		return &ast.SliceExpr{Object: cloneExpr(e.Object, subst), Start: cloneExpr(e.Start, subst), End: cloneExpr(e.End, subst), Pos: e.Pos}
 	case *ast.CallExpr:
 		targs := make([]*ast.TypeRef, len(e.TypeArgs))
 		for i, a := range e.TypeArgs {

@@ -745,6 +745,18 @@ func (p *Parser) parsePostfix() (ast.Expr, error) {
 			if err != nil {
 				return nil, err
 			}
+			if p.cur().Kind == lexer.DotDot {
+				p.advance()
+				endExpr, err := p.parseExpr()
+				if err != nil {
+					return nil, err
+				}
+				if _, err := p.expect(lexer.RBracket); err != nil {
+					return nil, err
+				}
+				expr = &ast.SliceExpr{Object: expr, Start: idx, End: endExpr, Pos: lb.Pos}
+				continue
+			}
 			if _, err := p.expect(lexer.RBracket); err != nil {
 				return nil, err
 			}

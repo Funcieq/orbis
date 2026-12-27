@@ -681,6 +681,43 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", t, qbeType(elemType), qbeLoadOp(elemType), addr))
 		return t, nil
 
+	case *ast.SliceExpr:
+		arrPtr, err := e.emitExpr(ex.Object)
+		if err != nil {
+			return "", err
+		}
+		startVal, err := e.emitExpr(ex.Start)
+		if err != nil {
+			return "", err
+		}
+		endVal, err := e.emitExpr(ex.End)
+		if err != nil {
+			return "", err
+		}
+		sType := e.cf.ExprTypes[ex.Start]
+		if qbeType(sType) == "w" {
+			w := e.tmp()
+			if sType.Signed {
+				e.out.WriteString(fmt.Sprintf("\t%s =l extsw %s\n", w, startVal))
+			} else {
+				e.out.WriteString(fmt.Sprintf("\t%s =l extuw %s\n", w, startVal))
+			}
+			startVal = w
+		}
+		eType := e.cf.ExprTypes[ex.End]
+		if qbeType(eType) == "w" {
+			w := e.tmp()
+			if eType.Signed {
+				e.out.WriteString(fmt.Sprintf("\t%s =l extsw %s\n", w, endVal))
+			} else {
+				e.out.WriteString(fmt.Sprintf("\t%s =l extuw %s\n", w, endVal))
+			}
+			endVal = w
+		}
+		t := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l call $orbis_array_slice(l %s, l %s, l %s)\n", t, arrPtr, startVal, endVal))
+		return t, nil
+
 	case *ast.NewExpr:
 		cls := e.cf.ExprTypes[ex]
 		t := e.tmp()
