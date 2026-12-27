@@ -1,36 +1,8 @@
 module hello
 
-@nogc
-@extern("orbis_serial_write")
-fn serial_write(msg: string): void
-
-@nogc
-@extern("orbis_serial_write_u64")
-fn serial_write_u64(val: u64): void
-
-@nogc
-@extern("orbis_gc_collect")
-fn gc_collect(): void
-
-@nogc
-@extern("orbis_gc_live_objects")
-fn gc_live_objects(): u64
-
-@nogc
-@extern("orbis_fb_width")
-fn fb_width(): u64
-
-@nogc
-@extern("orbis_fb_height")
-fn fb_height(): u64
-
-@nogc
-@extern("orbis_fb_clear")
-fn fb_clear(rgb: u32): void
-
-@nogc
-@extern("orbis_fb_fill_rect")
-fn fb_fill_rect(x: u32, y: u32, w: u32, h: u32, rgb: u32): void
+import serial
+import fb
+import gc
 
 class Rect {
     x: u32
@@ -53,14 +25,8 @@ class Greeter {
     msg: string
 
     fn announce(self): void {
-        log_line(self.msg)
+        serial_writeln(self.msg)
     }
-}
-
-@nogc
-fn log_line(s: string): void {
-    serial_write(s)
-    serial_write("\n")
 }
 
 @nogc
@@ -73,7 +39,7 @@ fn log_fb_info(): void {
 }
 
 fn spawn_garbage(): void {
-    defer log_line("defer: spawn_garbage done")
+    defer serial_writeln("defer: spawn_garbage done")
     let a = new Node()
     let b = new Node()
     a.value = 100
@@ -85,7 +51,7 @@ fn spawn_garbage(): void {
 
 @entry
 fn kmain(): void {
-    log_line("Orbis v0.2 booting...")
+    serial_writeln("Orbis v0.3 booting...")
     log_fb_info()
 
     let bg: u32 = ((16 << 16) | (24 << 8) | 40) as u32
@@ -116,8 +82,8 @@ fn kmain(): void {
     serial_write("\n")
 
     if after == 2 {
-        log_line("GC OK")
+        serial_writeln("GC OK")
     } else {
-        log_line("GC FAIL")
+        serial_writeln("GC FAIL")
     }
 }

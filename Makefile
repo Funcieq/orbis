@@ -45,8 +45,8 @@ build/rt_%.o: runtime/%.c runtime/gc.h runtime/io.h runtime/fb.h runtime/limine.
 
 runtime: $(RUNTIME_OBJS)
 
-$(KERNEL_SSA): $(ORBISC) $(KERNEL_SRC) | build
-	./$(ORBISC) -o $(KERNEL_SSA) $(KERNEL_SRC)
+$(KERNEL_SSA): $(ORBISC) $(KERNEL_SRC) $(wildcard std/*.orb) | build
+	./$(ORBISC) -I std -o $(KERNEL_SSA) $(KERNEL_SRC)
 
 $(KERNEL_ASM): $(KERNEL_SSA) | build
 	$(QBE) -t amd64_sysv -o $(KERNEL_ASM) $(KERNEL_SSA)
