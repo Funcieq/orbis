@@ -200,7 +200,7 @@ func cmdBuild(kernelSrc string) string {
 	run("qbe", "-t", "amd64_sysv", "-o", asm, ssa)
 	run("as", "--64", "-o", obj, asm)
 
-	rtCSrcs := []string{"boot.c", "io.c", "fb.c", "console.c", "keyboard.c", "interrupts.c", "pmm.c", "vmm.c", "ramfs.c", "rtc.c", "pci.c", "gc.c"}
+	rtCSrcs := []string{"boot.c", "io.c", "fb.c", "console.c", "keyboard.c", "interrupts.c", "pmm.c", "vmm.c", "ramfs.c", "rtc.c", "pci.c", "sched.c", "gc.c"}
 	rtObjs := make([]string, 0, len(rtCSrcs)+1)
 	cflags := []string{
 		"-std=c11", "-O2", "-g", "-Wall", "-Wextra", "-Werror",
@@ -218,6 +218,9 @@ func cmdBuild(kernelSrc string) string {
 	isrObj := filepath.Join(outDir, "rt_isr_stubs.o")
 	run("as", "--64", "-o", isrObj, filepath.Join(rtDir, "isr_stubs.s"))
 	rtObjs = append(rtObjs, isrObj)
+	swObj := filepath.Join(outDir, "rt_sched_switch.o")
+	run("as", "--64", "-o", swObj, filepath.Join(rtDir, "sched_switch.s"))
+	rtObjs = append(rtObjs, swObj)
 
 	ldArgs := append([]string{
 		"-m", "elf_x86_64", "-nostdlib", "-static", "-z", "max-page-size=0x1000",

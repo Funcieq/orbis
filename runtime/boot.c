@@ -8,6 +8,8 @@
 #include "pci.h"
 #include "pmm.h"
 #include "ramfs.h"
+#include "rtc.h"
+#include "sched.h"
 #include "vmm.h"
 
 __attribute__((used, section(".limine_requests")))
@@ -61,6 +63,7 @@ void _start(void) {
     orbis_vmm_init();
 
     orbis_gc_init();
+    orbis_sched_init();
     orbis_fs_init();
     orbis_pci_init();
     __asm__ volatile ("sti");
