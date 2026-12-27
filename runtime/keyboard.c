@@ -1,10 +1,9 @@
 #include "keyboard.h"
 #include "console.h"
-#include "io.h"
 
-#define KBD_DATA_PORT   0x60
-#define KBD_STATUS_PORT 0x64
-#define LINE_BUF_SIZE   128
+#define KBD_DATA_PORT 0x60
+#define KBD_BUF_SIZE  128
+#define LINE_BUF_SIZE 128
 
 static inline uint8_t kbd_inb(uint16_t port) {
     uint8_t ret;
@@ -13,6 +12,9 @@ static inline uint8_t kbd_inb(uint16_t port) {
 }
 
 static int shift_held = 0;
+static volatile uint8_t kbd_buf[KBD_BUF_SIZE];
+static volatile uint32_t kbd_head = 0;
+static volatile uint32_t kbd_tail = 0;
 static char line_buf[LINE_BUF_SIZE];
 
 static const char scancode_lower[128] = {
@@ -31,32 +33,40 @@ static const char scancode_upper[128] = {
     '*',0,' ',
 };
 
-uint8_t orbis_kbd_read_key(void) {
-    for (;;) {
-        while ((kbd_inb(KBD_STATUS_PORT) & 0x01) == 0) {
-            __asm__ volatile ("pause");
-        }
-        uint8_t sc = kbd_inb(KBD_DATA_PORT);
+void orbis_kbd_handle_irq(void) {
+    uint8_t sc = kbd_inb(KBD_DATA_PORT);
 
-        /* Left/right shift press & release */
-        if (sc == 0x2A || sc == 0x36) {
-            shift_held = 1;
-            continue;
-        }
-        if (sc == 0xAA || sc == 0xB6) {
-            shift_held = 0;
-            continue;
-        }
-        /* Ignore key release events */
-        if (sc & 0x80) {
-            continue;
-        }
+    /* Left/right shift press & release */
+    if (sc == 0x2A || sc == 0x36) {
+        shift_held = 1;
+        return;
+    }
+    if (sc == 0xAA || sc == 0xB6) {
+        shift_held = 0;
+        return;
+    }
+    /* Ignore key release events */
+    if (sc & 0x80) {
+        return;
+    }
 
-        char ch = shift_held ? scancode_upper[sc] : scancode_lower[sc];
-        if (ch != 0) {
-            return (uint8_t)ch;
+    char ch = shift_held ? scancode_upper[sc] : scancode_lower[sc];
+    if (ch != 0) {
+        uint32_t next = (kbd_head + 1) % KBD_BUF_SIZE;
+        if (next != kbd_tail) {
+            kbd_buf[kbd_head] = (uint8_t)ch;
+            kbd_head = next;
         }
     }
+}
+
+uint8_t orbis_kbd_read_key(void) {
+    while (kbd_head == kbd_tail) {
+        __asm__ volatile ("hlt");
+    }
+    uint8_t ch = kbd_buf[kbd_tail];
+    kbd_tail = (kbd_tail + 1) % KBD_BUF_SIZE;
+    return ch;
 }
 
 const char *orbis_kbd_read_line(void) {
