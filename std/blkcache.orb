@@ -1,0 +1,139 @@
+module blkcache
+
+import blk
+import mem
+
+// Fixed 64-slot direct-mapped 512-byte sector cache (32 KiB data + metadata).
+class BlockCache {
+    inner: BlockDevice
+    dev: BlockDevice
+    slots: u64
+    data_addr: u64
+    meta_addr: u64
+    data_phys: u64
+    meta_phys: u64
+    hits: u64
+    misses: u64
+    writes: u64
+
+    @nogc
+    fn valid_ptr(self, slot: u64): *u64 {
+        return (self.meta_addr + slot * 16) as *u64
+    }
+
+    @nogc
+    fn lba_ptr(self, slot: u64): *u64 {
+        return (self.meta_addr + slot * 16 + 8) as *u64
+    }
+
+    @nogc
+    fn slot_data(self, slot: u64): u64 {
+        return self.data_addr + slot * 512
+    }
+
+    @nogc
+    fn invalidate(self): void {
+        var i: u64 = 0
+        while i < self.slots {
+            let vp = self.valid_ptr(i)
+            *vp = 0
+            i += 1
+        }
+    }
+
+    @nogc
+    fn copy_512(self, dst: u64, src: u64): void {
+        var i: u64 = 0
+        while i < 64 {
+            let sp = (src + i * 8) as *u64
+            let dp = (dst + i * 8) as *u64
+            *dp = *sp
+            i += 1
+        }
+    }
+
+    @nogc
+    fn read_sector(self, lba: u64, buf: *u8): bool {
+        let slot = lba % self.slots
+        let vp = self.valid_ptr(slot)
+        let lp = self.lba_ptr(slot)
+        let saddr = self.slot_data(slot)
+
+        if *vp == 1 && *lp == lba {
+            self.hits += 1
+            self.copy_512(buf as u64, saddr)
+            return true
+        }
+        self.misses += 1
+        if !self.inner.read_sector(lba, saddr as *u8) {
+            *vp = 0
+            return false
+        }
+        *vp = 1
+        *lp = lba
+        self.copy_512(buf as u64, saddr)
+        return true
+    }
+
+    @nogc
+    fn write_sector(self, lba: u64, buf: *u8): bool {
+        self.writes += 1
+        if !self.inner.write_sector(lba, buf) {
+            return false
+        }
+        // Write-through: keep cached slot warm and consistent with disk.
+        let slot = lba % self.slots
+        let vp = self.valid_ptr(slot)
+        let lp = self.lba_ptr(slot)
+        *vp = 1
+        *lp = lba
+        self.copy_512(self.slot_data(slot), buf as u64)
+        return true
+    }
+
+    @nogc
+    fn hit_percent(self): u64 {
+        let total = self.hits + self.misses
+        if total == 0 {
+            return 0
+        }
+        return (self.hits * 100) / total
+    }
+}
+
+@nogc
+fn cache_read_cb(ctx: *u8, lba: u64, buf: *u8): bool {
+    let c = ctx as BlockCache
+    return c.read_sector(lba, buf)
+}
+
+@nogc
+fn cache_write_cb(ctx: *u8, lba: u64, buf: *u8): bool {
+    let c = ctx as BlockCache
+    return c.write_sector(lba, buf)
+}
+
+fn wrap(inner: BlockDevice): BlockCache {
+    let c = new BlockCache()
+    c.inner = inner
+    c.slots = 64
+    c.hits = 0
+    c.misses = 0
+    c.writes = 0
+
+    let dp = mem.alloc_pages(8) // 32 KiB for 64 x 512B sectors
+    let mp = mem.alloc_page()   // 4 KiB for metadata (64 x 16B = 1 KiB)
+    if dp == 0 || mp == 0 {
+        c.dev = inner
+        return c
+    }
+    let hhdm = mem.hhdm_offset()
+    c.data_phys = dp
+    c.meta_phys = mp
+    c.data_addr = dp + hhdm
+    c.meta_addr = mp + hhdm
+    c.invalidate()
+
+    c.dev = blk.new_device("cached", c as *u8, inner.sector_size, inner.sector_count, cache_read_cb, cache_write_cb)
+    return c
+}
