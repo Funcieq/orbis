@@ -1,0 +1,319 @@
+module fat32
+
+import disk
+import mem
+import str
+
+@nogc
+fn rd8(base: u64, off: u64): u64 {
+    let p = (base + off) as *u8
+    return (*p) as u64
+}
+
+@nogc
+fn rd16(base: u64, off: u64): u64 {
+    return rd8(base, off) | (rd8(base, off + 1) << 8)
+}
+
+@nogc
+fn rd32(base: u64, off: u64): u64 {
+    return rd16(base, off) | (rd16(base, off + 2) << 16)
+}
+
+@nogc
+fn wr8(base: u64, off: u64, val: u64): void {
+    let p = (base + off) as *u8
+    *p = val as u8
+}
+
+@nogc
+fn to_upper(c: u64): u64 {
+    if c >= 97 && c <= 122 {
+        return c - 32
+    }
+    return c
+}
+
+@nogc
+fn format_83(entry_addr: u64, out_addr: u64): u64 {
+    var pos: u64 = 0
+    // Base name (bytes 0..7), strip trailing spaces.
+    var base_len: u64 = 8
+    while base_len > 0 && rd8(entry_addr, base_len - 1) == 32 {
+        base_len -= 1
+    }
+    var i: u64 = 0
+    while i < base_len {
+        wr8(out_addr, pos, rd8(entry_addr, i))
+        pos += 1
+        i += 1
+    }
+    // Extension (bytes 8..10), strip trailing spaces.
+    var ext_len: u64 = 3
+    while ext_len > 0 && rd8(entry_addr, 8 + ext_len - 1) == 32 {
+        ext_len -= 1
+    }
+    if ext_len > 0 {
+        wr8(out_addr, pos, 46) // '.'
+        pos += 1
+        var j: u64 = 0
+        while j < ext_len {
+            wr8(out_addr, pos, rd8(entry_addr, 8 + j))
+            pos += 1
+            j += 1
+        }
+    }
+    wr8(out_addr, pos, 0)
+    return pos
+}
+
+@nogc
+fn name_eq_ci(entry_name_addr: u64, entry_len: u64, query: string): bool {
+    let qlen = str.len(query)
+    if entry_len != qlen {
+        return false
+    }
+    var i: u64 = 0
+    while i < qlen {
+        let a = to_upper(rd8(entry_name_addr, i))
+        let b = to_upper(str.char_at(query, i) as u64)
+        if a != b {
+            return false
+        }
+        i += 1
+    }
+    return true
+}
+
+class Fat32 {
+    mounted: bool
+    part_lba: u64
+    bytes_per_sector: u64
+    sectors_per_cluster: u64
+    reserved_sectors: u64
+    num_fats: u64
+    fat_size: u64
+    root_cluster: u64
+    fat_lba: u64
+    data_lba: u64
+    buf: u64
+    scratch: u64
+
+    @nogc
+    fn is_valid_vbr(self, base: u64): bool {
+        if rd16(base, 510) != 0xAA55 {
+            return false
+        }
+        let bps = rd16(base, 11)
+        let spc = rd8(base, 13)
+        let rsv = rd16(base, 14)
+        let nf = rd8(base, 16)
+        let fsz32 = rd32(base, 36)
+        let root_c = rd32(base, 44)
+        return bps == 512 && spc > 0 && rsv > 0 && nf > 0 && fsz32 > 0 && root_c >= 2
+    }
+
+    @nogc
+    fn mount(self): bool {
+        self.mounted = false
+        if !disk.present() {
+            return false
+        }
+        let p1 = mem.alloc_page()
+        let p2 = mem.alloc_page()
+        if p1 == 0 || p2 == 0 {
+            return false
+        }
+        let hhdm = mem.hhdm_offset()
+        self.buf = p1 + hhdm
+        self.scratch = p2 + hhdm
+
+        if !disk.read_sector(0, self.buf as *u8) {
+            return false
+        }
+
+        var vbr_lba: u64 = 0
+        if !self.is_valid_vbr(self.buf) {
+            // Check MBR partition table (4 entries starting at offset 446).
+            if rd16(self.buf, 510) != 0xAA55 {
+                return false
+            }
+            var found = false
+            var pi: u64 = 0
+            while pi < 4 {
+                let off = 446 + pi * 16
+                let ptype = rd8(self.buf, off + 4)
+                let start_lba = rd32(self.buf, off + 8)
+                if (ptype == 0x0B || ptype == 0x0C) && start_lba > 0 {
+                    vbr_lba = start_lba
+                    found = true
+                }
+                pi += 1
+            }
+            if !found {
+                return false
+            }
+            if !disk.read_sector(vbr_lba, self.buf as *u8) {
+                return false
+            }
+            if !self.is_valid_vbr(self.buf) {
+                return false
+            }
+        }
+
+        self.part_lba = vbr_lba
+        self.bytes_per_sector = rd16(self.buf, 11)
+        self.sectors_per_cluster = rd8(self.buf, 13)
+        self.reserved_sectors = rd16(self.buf, 14)
+        self.num_fats = rd8(self.buf, 16)
+        self.fat_size = rd32(self.buf, 36)
+        self.root_cluster = rd32(self.buf, 44)
+        self.fat_lba = self.part_lba + self.reserved_sectors
+        self.data_lba = self.fat_lba + self.num_fats * self.fat_size
+        self.mounted = true
+        return true
+    }
+
+    @nogc
+    fn cluster_to_lba(self, cluster: u64): u64 {
+        return self.data_lba + (cluster - 2) * self.sectors_per_cluster
+    }
+
+    @nogc
+    fn next_cluster(self, cluster: u64): u64 {
+        let fat_offset = cluster * 4
+        let fat_sec = self.fat_lba + (fat_offset / 512)
+        let ent_off = fat_offset % 512
+        if !disk.read_sector(fat_sec, self.scratch as *u8) {
+            return 0x0FFFFFFF
+        }
+        return rd32(self.scratch, ent_off) & 0x0FFFFFFF
+    }
+
+    fn list_root(self): List<string> {
+        let out = new List<string>()
+        if !self.mounted {
+            return out
+        }
+        var cluster = self.root_cluster
+        while cluster >= 2 && cluster < 0x0FFFFFF8 {
+            let lba_base = self.cluster_to_lba(cluster)
+            var s: u64 = 0
+            while s < self.sectors_per_cluster {
+                if !disk.read_sector(lba_base + s, self.buf as *u8) {
+                    return out
+                }
+                var ei: u64 = 0
+                while ei < 16 {
+                    let eaddr = self.buf + ei * 32
+                    let first = rd8(eaddr, 0)
+                    if first == 0 {
+                        return out
+                    }
+                    let attr = rd8(eaddr, 11)
+                    // Skip deleted (0xE5), LFN (0x0F), and volume label (bit 3).
+                    if first != 0xE5 && attr != 0x0F && (attr & 0x08) == 0 {
+                        let nlen = format_83(eaddr, self.scratch)
+                        let name = str.substr(self.scratch as string, 0, nlen)
+                        out.push(name)
+                    }
+                    ei += 1
+                }
+                s += 1
+            }
+            cluster = self.next_cluster(cluster)
+        }
+        return out
+    }
+
+    fn read_file(self, query: string): string {
+        if !self.mounted {
+            return ""
+        }
+        var found = false
+        var file_cluster: u64 = 0
+        var file_size: u64 = 0
+
+        var cluster = self.root_cluster
+        while !found && cluster >= 2 && cluster < 0x0FFFFFF8 {
+            let lba_base = self.cluster_to_lba(cluster)
+            var s: u64 = 0
+            while !found && s < self.sectors_per_cluster {
+                if !disk.read_sector(lba_base + s, self.buf as *u8) {
+                    return ""
+                }
+                var ei: u64 = 0
+                while !found && ei < 16 {
+                    let eaddr = self.buf + ei * 32
+                    let first = rd8(eaddr, 0)
+                    if first == 0 {
+                        return ""
+                    }
+                    let attr = rd8(eaddr, 11)
+                    if first != 0xE5 && attr != 0x0F && (attr & 0x18) == 0 {
+                        let nlen = format_83(eaddr, self.scratch)
+                        if name_eq_ci(self.scratch, nlen, query) {
+                            let hi = rd16(eaddr, 20)
+                            let lo = rd16(eaddr, 26)
+                            file_cluster = (hi << 16) | lo
+                            file_size = rd32(eaddr, 28)
+                            found = true
+                        }
+                    }
+                    ei += 1
+                }
+                s += 1
+            }
+            if !found {
+                cluster = self.next_cluster(cluster)
+            }
+        }
+
+        if !found || file_size == 0 {
+            return ""
+        }
+        // Cap single-page read buffer at 4095 bytes (+ NUL).
+        var max_bytes = file_size
+        if max_bytes > 4095 {
+            max_bytes = 4095
+        }
+        let out_page = mem.alloc_page()
+        if out_page == 0 {
+            return ""
+        }
+        let out_addr = out_page + mem.hhdm_offset()
+
+        var copied: u64 = 0
+        var c = file_cluster
+        while copied < max_bytes && c >= 2 && c < 0x0FFFFFF8 {
+            let lba_base = self.cluster_to_lba(c)
+            var s: u64 = 0
+            while copied < max_bytes && s < self.sectors_per_cluster {
+                if !disk.read_sector(lba_base + s, self.buf as *u8) {
+                    mem.free_page(out_page)
+                    return ""
+                }
+                var bi: u64 = 0
+                while bi < 512 && copied < max_bytes {
+                    wr8(out_addr, copied, rd8(self.buf, bi))
+                    copied += 1
+                    bi += 1
+                }
+                s += 1
+            }
+            if copied < max_bytes {
+                c = self.next_cluster(c)
+            }
+        }
+        wr8(out_addr, copied, 0)
+        let res = str.substr(out_addr as string, 0, copied)
+        mem.free_page(out_page)
+        return res
+    }
+}
+
+fn mount(): Fat32 {
+    let f = new Fat32()
+    f.mount()
+    return f
+}
