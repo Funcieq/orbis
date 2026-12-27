@@ -174,6 +174,13 @@ func (e *emitter) countGCSlots(fn *sema.FuncInfo) int {
 				}
 			case *ast.WhileStmt:
 				walk(s.Body)
+			case *ast.ForRangeStmt:
+				walk(s.Body)
+			case *ast.ForEachStmt:
+				if it, ok := e.cf.ExprTypes[s.Iterable]; ok && it.Elem != nil && it.Elem.IsGC() {
+					n++
+				}
+				walk(s.Body)
 			}
 		}
 	}
@@ -438,6 +445,74 @@ func (e *emitter) emitStmt(st ast.Stmt) error {
 			return err
 		}
 		if !e.curIsTerm {
+			e.out.WriteString(fmt.Sprintf("\tjmp %s\n", condLbl))
+		}
+		e.out.WriteString(endLbl + "\n")
+		e.curIsTerm = false
+		return nil
+
+	case *ast.ForEachStmt:
+		iterType := e.cf.ExprTypes[s.Iterable]
+		elemType := iterType.Elem
+		elemSize := elemType.Size
+		if elemType.IsGC() {
+			elemSize = 8
+		}
+		iterVal, err := e.emitExpr(s.Iterable)
+		if err != nil {
+			return err
+		}
+		iterSlot := e.allocLocal("__iter", iterType, false)
+		e.emitStoreLocal(iterSlot, iterVal)
+
+		idxSlot := e.allocLocal("__iter_idx", sema.U64Type, false)
+		e.emitStoreLocal(idxSlot, "0")
+
+		itemSlot := e.allocLocal(s.Var, elemType, e.gcFrame != "" && elemType.IsGC())
+
+		condLbl := e.lbl("foreach_cond")
+		bodyLbl := e.lbl("foreach_body")
+		endLbl := e.lbl("foreach_end")
+
+		e.out.WriteString(condLbl + "\n")
+		curIdx := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", curIdx, idxSlot.addr))
+		curIter := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", curIter, iterSlot.addr))
+		lenVal := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", lenVal, curIter))
+		cond := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =w cultl %s, %s\n", cond, curIdx, lenVal))
+		e.out.WriteString(fmt.Sprintf("\tjnz %s, %s, %s\n", cond, bodyLbl, endLbl))
+
+		e.out.WriteString(bodyLbl + "\n")
+		dataPtr := curIter
+		if iterType.Kind == sema.KindList {
+			dataAddr := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 16\n", dataAddr, curIter))
+			dataPtr = e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", dataPtr, dataAddr))
+		}
+		elemBase := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 16\n", elemBase, dataPtr))
+		off := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l mul %s, %d\n", off, curIdx, elemSize))
+		addr := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =l add %s, %s\n", addr, elemBase, off))
+		itemVal := e.tmp()
+		e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", itemVal, qbeType(elemType), qbeLoadOp(elemType), addr))
+		e.emitStoreLocal(itemSlot, itemVal)
+
+		e.curIsTerm = false
+		if err := e.emitBlock(s.Body); err != nil {
+			return err
+		}
+		if !e.curIsTerm {
+			curIdx2 := e.tmp()
+			nextIdx := e.tmp()
+			e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", curIdx2, idxSlot.addr))
+			e.out.WriteString(fmt.Sprintf("\t%s =l add %s, 1\n", nextIdx, curIdx2))
+			e.out.WriteString(fmt.Sprintf("\tstorel %s, %s\n", nextIdx, idxSlot.addr))
 			e.out.WriteString(fmt.Sprintf("\tjmp %s\n", condLbl))
 		}
 		e.out.WriteString(endLbl + "\n")

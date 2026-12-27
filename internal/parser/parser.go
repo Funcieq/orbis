@@ -540,18 +540,23 @@ func (p *Parser) parseStmt() (ast.Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := p.expect(lexer.DotDot); err != nil {
-			return nil, err
-		}
-		endExpr, err := p.parseExpr()
-		if err != nil {
-			return nil, err
+		if p.cur().Kind == lexer.DotDot {
+			p.advance()
+			endExpr, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			body, err := p.parseBlock()
+			if err != nil {
+				return nil, err
+			}
+			return &ast.ForRangeStmt{Var: varTok.Text, Start: startExpr, End: endExpr, Body: body, Pos: tok.Pos}, nil
 		}
 		body, err := p.parseBlock()
 		if err != nil {
 			return nil, err
 		}
-		return &ast.ForRangeStmt{Var: varTok.Text, Start: startExpr, End: endExpr, Body: body, Pos: tok.Pos}, nil
+		return &ast.ForEachStmt{Var: varTok.Text, Iterable: startExpr, Body: body, Pos: tok.Pos}, nil
 
 	case lexer.Match:
 		tok := p.advance()

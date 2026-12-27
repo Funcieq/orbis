@@ -216,6 +216,16 @@ type ForRangeStmt struct {
 
 func (*ForRangeStmt) stmtNode() {}
 
+// ForEachStmt represents `for var in collection { ... }` for []T or List<T>.
+type ForEachStmt struct {
+	Var      string
+	Iterable Expr
+	Body     *Block
+	Pos      lexer.Pos
+}
+
+func (*ForEachStmt) stmtNode() {}
+
 // MatchArm is a single arm of a `match` statement.
 type MatchArm struct {
 	IsWildcard bool

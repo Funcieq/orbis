@@ -953,6 +953,23 @@ func (c *Checker) checkStmt(st ast.Stmt) error {
 		c.popScope()
 		return err
 
+	case *ast.ForEachStmt:
+		it, err := c.checkExpr(s.Iterable)
+		if err != nil {
+			return err
+		}
+		if it.Kind != KindArray && it.Kind != KindList {
+			return fmt.Errorf("%s: cannot iterate over non-collection type %s", s.Pos, it)
+		}
+		if it.Elem.IsGC() {
+			c.curFunc.HasGCLocal = true
+		}
+		c.pushScope()
+		c.defineVar(s.Var, it.Elem, false)
+		err = c.checkBlock(s.Body)
+		c.popScope()
+		return err
+
 	case *ast.MatchStmt:
 		st, err := c.checkExpr(s.Subject)
 		if err != nil {

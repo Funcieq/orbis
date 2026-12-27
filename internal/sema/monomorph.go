@@ -132,6 +132,13 @@ func cloneStmt(st ast.Stmt, subst map[string]*ast.TypeRef) ast.Stmt {
 			Body:  cloneBlock(s.Body, subst),
 			Pos:   s.Pos,
 		}
+	case *ast.ForEachStmt:
+		return &ast.ForEachStmt{
+			Var:      s.Var,
+			Iterable: cloneExpr(s.Iterable, subst),
+			Body:     cloneBlock(s.Body, subst),
+			Pos:      s.Pos,
+		}
 	case *ast.ExprStmt:
 		return &ast.ExprStmt{Expr: cloneExpr(s.Expr, subst), Pos: s.Pos}
 	case *ast.DeferStmt:
