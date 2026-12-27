@@ -1,22 +1,36 @@
 #include "smp.h"
 #include "interrupts.h"
 #include "io.h"
-
-#define ORBIS_SMP_MAX_CPUS 64
+#include "sched.h"
 
 static volatile uint64_t total_cpus = 1;
 static volatile uint64_t online_cpus = 1;
 static uint32_t bsp_lapic_id = 0;
 static uint32_t cpu_lapic_ids[ORBIS_SMP_MAX_CPUS];
 
-static void ap_entry(struct limine_mp_info *info) {
-    (void)info;
-    orbis_interrupts_init_ap();
-    __atomic_add_fetch(&online_cpus, 1, __ATOMIC_SEQ_CST);
+uint64_t orbis_smp_current_lapic_id(void) {
+    uint32_t eax = 1, ebx = 0, ecx = 0, edx = 0;
+    __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
+    return (uint64_t)((ebx >> 24) & 0xFFu);
+}
 
-    for (;;) {
-        __asm__ volatile ("cli; hlt");
+uint64_t orbis_smp_current_cpu(void) {
+    uint32_t lid = (uint32_t)orbis_smp_current_lapic_id();
+    uint64_t n = total_cpus;
+    for (uint64_t i = 0; i < n; i++) {
+        if (cpu_lapic_ids[i] == lid) {
+            return i;
+        }
     }
+    return 0;
+}
+
+static void ap_entry(struct limine_mp_info *info) {
+    uint64_t cpu_idx = info->extra_argument;
+    orbis_interrupts_init_ap();
+    orbis_sched_init_ap(cpu_idx);
+    __atomic_add_fetch(&online_cpus, 1, __ATOMIC_SEQ_CST);
+    orbis_sched_ap_loop();
 }
 
 void orbis_smp_init(const struct limine_mp_response *resp) {
@@ -37,13 +51,34 @@ void orbis_smp_init(const struct limine_mp_response *resp) {
     bsp_lapic_id = resp->bsp_lapic_id;
     online_cpus = 1;
 
+    for (uint64_t i = 0; i < count; i++) {
+        cpu_lapic_ids[i] = resp->cpus[i]->lapic_id;
+    }
+
+    /* Make sure BSP sits at cpu index 0 in our mapping. */
+    for (uint64_t i = 1; i < count; i++) {
+        if (cpu_lapic_ids[i] == bsp_lapic_id) {
+            uint32_t tmp = cpu_lapic_ids[0];
+            cpu_lapic_ids[0] = cpu_lapic_ids[i];
+            cpu_lapic_ids[i] = tmp;
+            break;
+        }
+    }
+
     uint64_t expected = 1;
     for (uint64_t i = 0; i < count; i++) {
         struct limine_mp_info *cpu = resp->cpus[i];
-        cpu_lapic_ids[i] = cpu->lapic_id;
         if (cpu->lapic_id == resp->bsp_lapic_id) {
             continue;
         }
+        uint64_t logical_id = 0;
+        for (uint64_t k = 0; k < count; k++) {
+            if (cpu_lapic_ids[k] == cpu->lapic_id) {
+                logical_id = k;
+                break;
+            }
+        }
+        cpu->extra_argument = logical_id;
         expected++;
         __atomic_store_n(&cpu->goto_address, ap_entry, __ATOMIC_RELEASE);
     }
