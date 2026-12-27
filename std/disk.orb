@@ -1,5 +1,6 @@
 module disk
 
+import blk
 import port
 
 @nogc
@@ -156,4 +157,18 @@ fn write_sector(lba: u64, buf: *u8): bool {
     }
     port.outb(0x1F7 as u16, 0xE7 as u8)
     return wait_not_busy()
+}
+
+@nogc
+fn ata_read_cb(ctx: *u8, lba: u64, buf: *u8): bool {
+    return read_sector(lba, buf)
+}
+
+@nogc
+fn ata_write_cb(ctx: *u8, lba: u64, buf: *u8): bool {
+    return write_sector(lba, buf)
+}
+
+fn ata_device(): BlockDevice {
+    return blk.new_device("ata0", null, 512, sector_count(), ata_read_cb, ata_write_cb)
 }

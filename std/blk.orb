@@ -1,0 +1,45 @@
+module blk
+
+class BlockDevice {
+    ctx: *u8
+    name: string
+    sector_size: u64
+    sector_count: u64
+    read_fn: fn(*u8, u64, *u8): bool
+    write_fn: fn(*u8, u64, *u8): bool
+
+    @nogc
+    fn valid(self): bool {
+        return self.sector_size > 0 && self.sector_count > 0
+    }
+
+    @nogc
+    fn read_sector(self, lba: u64, buf: *u8): bool {
+        let rf = self.read_fn
+        return rf(self.ctx, lba, buf)
+    }
+
+    @nogc
+    fn write_sector(self, lba: u64, buf: *u8): bool {
+        let wf = self.write_fn
+        return wf(self.ctx, lba, buf)
+    }
+}
+
+fn new_device(
+    name: string,
+    ctx: *u8,
+    sector_size: u64,
+    sector_count: u64,
+    read_fn: fn(*u8, u64, *u8): bool,
+    write_fn: fn(*u8, u64, *u8): bool
+): BlockDevice {
+    let dev = new BlockDevice()
+    dev.name = name
+    dev.ctx = ctx
+    dev.sector_size = sector_size
+    dev.sector_count = sector_count
+    dev.read_fn = read_fn
+    dev.write_fn = write_fn
+    return dev
+}
