@@ -47,6 +47,8 @@ ISR_NOERR 28
 ISR_ERR   29
 ISR_ERR   30
 ISR_NOERR 31
+ISR_NOERR 32
+ISR_NOERR 33
 
 isr_common:
     pushq %rax
@@ -155,5 +157,7 @@ isr_stub_table:
     .quad isr_stub_29
     .quad isr_stub_30
     .quad isr_stub_31
+    .quad isr_stub_32
+    .quad isr_stub_33
 
 .section .note.GNU-stack,"",@progbits

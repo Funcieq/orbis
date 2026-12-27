@@ -18,5 +18,8 @@ typedef struct InterruptFrame {
 void orbis_interrupts_init(void);
 void orbis_isr_dispatch(InterruptFrame *frame);
 void orbis_test_div0(void);
+uint64_t orbis_timer_ticks(void);
+uint64_t orbis_timer_uptime_ms(void);
+void orbis_timer_sleep_ms(uint64_t ms);
 
 #endif /* ORBIS_INTERRUPTS_H */

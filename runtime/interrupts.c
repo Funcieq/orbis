@@ -2,6 +2,23 @@
 #include "console.h"
 #include "fb.h"
 #include "io.h"
+#include "keyboard.h"
+
+#define PIC1_CMD  0x20
+#define PIC1_DATA 0x21
+#define PIC2_CMD  0xA0
+#define PIC2_DATA 0xA1
+#define PIC_EOI   0x20
+
+#define PIT_CMD   0x43
+#define PIT_CH0   0x40
+#define PIT_HZ    100
+
+static inline void port_outb(uint16_t port, uint8_t val) {
+    __asm__ volatile ("outb %0, %1" : : "a"(val), "Nd"(port));
+}
+
+static volatile uint64_t pit_ticks = 0;
 
 struct gdt_ptr {
     uint16_t limit;
@@ -26,7 +43,7 @@ struct idt_ptr {
 extern void orbis_load_gdt(const struct gdt_ptr *ptr);
 extern void orbis_load_idt(const struct idt_ptr *ptr);
 extern uint64_t orbis_read_cr2(void);
-extern void *isr_stub_table[32];
+extern void *isr_stub_table[34];
 
 /* Minimal 64-bit kernel GDT: null, code (0x08), data (0x10). */
 static uint64_t gdt[3] __attribute__((aligned(16))) = {
@@ -82,6 +99,51 @@ static void idt_set_gate(uint8_t vec, uint64_t handler, uint8_t flags) {
     idt[vec].reserved    = 0;
 }
 
+static void pic_remap(void) {
+    port_outb(PIC1_CMD, 0x11);
+    port_outb(PIC2_CMD, 0x11);
+    port_outb(PIC1_DATA, 0x20); /* Master IRQs 0..7 -> vectors 32..39 */
+    port_outb(PIC2_DATA, 0x28); /* Slave IRQs 8..15 -> vectors 40..47 */
+    port_outb(PIC1_DATA, 0x04);
+    port_outb(PIC2_DATA, 0x02);
+    port_outb(PIC1_DATA, 0x01);
+    port_outb(PIC2_DATA, 0x01);
+    /* Unmask only IRQ0 (PIT timer) and IRQ1 (PS/2 keyboard). */
+    port_outb(PIC1_DATA, 0xFC);
+    port_outb(PIC2_DATA, 0xFF);
+}
+
+static void pit_init(uint32_t hz) {
+    uint32_t divisor = 1193182u / hz;
+    port_outb(PIT_CMD, 0x36); /* Channel 0, lobyte/hibyte, rate generator */
+    port_outb(PIT_CH0, (uint8_t)(divisor & 0xFF));
+    port_outb(PIT_CH0, (uint8_t)((divisor >> 8) & 0xFF));
+}
+
+static void pic_send_eoi(uint8_t irq) {
+    if (irq >= 8) {
+        port_outb(PIC2_CMD, PIC_EOI);
+    }
+    port_outb(PIC1_CMD, PIC_EOI);
+}
+
+uint64_t orbis_timer_ticks(void) {
+    return pit_ticks;
+}
+
+uint64_t orbis_timer_uptime_ms(void) {
+    return pit_ticks * (1000ULL / PIT_HZ);
+}
+
+void orbis_timer_sleep_ms(uint64_t ms) {
+    uint64_t step = 1000ULL / PIT_HZ;
+    uint64_t ticks_needed = (ms + step - 1) / step;
+    uint64_t target = pit_ticks + ticks_needed;
+    while (pit_ticks < target) {
+        __asm__ volatile ("hlt");
+    }
+}
+
 void orbis_interrupts_init(void) {
     struct gdt_ptr gdtr = {
         .limit = (uint16_t)(sizeof(gdt) - 1),
@@ -89,7 +151,10 @@ void orbis_interrupts_init(void) {
     };
     orbis_load_gdt(&gdtr);
 
-    for (uint8_t i = 0; i < 32; i++) {
+    pic_remap();
+    pit_init(PIT_HZ);
+
+    for (uint8_t i = 0; i < 34; i++) {
         idt_set_gate(i, (uint64_t)isr_stub_table[i], 0x8E);
     }
 
@@ -111,6 +176,17 @@ static void print_reg(const char *name, uint64_t val) {
 }
 
 void orbis_isr_dispatch(InterruptFrame *frame) {
+    if (frame->vector == 32) {
+        pit_ticks++;
+        pic_send_eoi(0);
+        return;
+    }
+    if (frame->vector == 33) {
+        orbis_kbd_handle_irq();
+        pic_send_eoi(1);
+        return;
+    }
+
     const char *name = (frame->vector < 32) ? exception_names[frame->vector] : "Unknown Exception";
 
     orbis_serial_write("\n=== ORBIS KERNEL PANIC ===\n");

@@ -57,6 +57,7 @@ void _start(void) {
     orbis_pmm_init(memmap_request.response, hhdm_request.response->offset);
 
     orbis_gc_init();
+    __asm__ volatile ("sti");
     kmain();
     orbis_halt();
 }
