@@ -1,0 +1,29 @@
+module pci
+
+@nogc
+@extern("orbis_pci_count")
+fn count(): u64
+
+@nogc
+@extern("orbis_pci_bus")
+fn bus(idx: u64): u64
+
+@nogc
+@extern("orbis_pci_slot")
+fn slot(idx: u64): u64
+
+@nogc
+@extern("orbis_pci_func")
+fn func(idx: u64): u64
+
+@nogc
+@extern("orbis_pci_vendor")
+fn vendor(idx: u64): u64
+
+@nogc
+@extern("orbis_pci_device")
+fn device(idx: u64): u64
+
+@nogc
+@extern("orbis_pci_class_name")
+fn class_name(idx: u64): string
