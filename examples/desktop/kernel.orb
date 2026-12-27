@@ -340,6 +340,14 @@ fn show_help(): void {
     console.set_color(dim, bg)
     console.println("write a file to FAT32 ATA disk")
     console.set_color(accent, bg)
+    console.print("  fatappend ")
+    console.set_color(dim, bg)
+    console.println("append text to a FAT32 file")
+    console.set_color(accent, bg)
+    console.print("  save/load ")
+    console.set_color(dim, bg)
+    console.println("copy files between RamFS and FAT32")
+    console.set_color(accent, bg)
     console.print("  fatrm    ")
     console.set_color(dim, bg)
     console.println("delete a file from FAT32 ATA disk")
@@ -539,6 +547,53 @@ fn kmain(): void {
                             } else {
                                 console.println("FAT32 write failed: {fname}")
                             }
+                        }
+                    }
+                } else if str.starts_with(cmd, "fatappend ") {
+                    if !f32.mounted {
+                        console.println("FAT32: not mounted")
+                    } else {
+                        let rest = str.substr(cmd, 10, str.len(cmd) - 10)
+                        let total = str.len(rest)
+                        var sp: u64 = 0
+                        while sp < total && str.char_at(rest, sp) != 32 {
+                            sp += 1
+                        }
+                        if sp == 0 || sp >= total {
+                            console.println("Usage: fatappend <8.3name> <text>")
+                        } else {
+                            let fname = str.substr(rest, 0, sp)
+                            let fdata = str.substr(rest, sp + 1, total - sp - 1)
+                            if f32.append_file(fname, fdata) {
+                                console.println("Appended to FAT32 {fname}")
+                            } else {
+                                console.println("FAT32 append failed: {fname}")
+                            }
+                        }
+                    }
+                } else if str.starts_with(cmd, "save ") {
+                    if !f32.mounted {
+                        console.println("FAT32: not mounted")
+                    } else {
+                        let name = str.substr(cmd, 5, str.len(cmd) - 5)
+                        if !rfs.exists(name) {
+                            console.println("RamFS file not found: {name}")
+                        } else if f32.write_file(name, rfs.read(name)) {
+                            console.println("Saved {name} to FAT32 disk")
+                        } else {
+                            console.println("Failed to save {name} (use 8.3 filename)")
+                        }
+                    }
+                } else if str.starts_with(cmd, "load ") {
+                    if !f32.mounted {
+                        console.println("FAT32: not mounted")
+                    } else {
+                        let name = str.substr(cmd, 5, str.len(cmd) - 5)
+                        if !f32.exists(name) {
+                            console.println("FAT32 file not found: {name}")
+                        } else {
+                            rfs.write(name, f32.read_file(name))
+                            console.println("Loaded {name} into RamFS")
                         }
                     }
                 } else if str.starts_with(cmd, "fatrm ") {
