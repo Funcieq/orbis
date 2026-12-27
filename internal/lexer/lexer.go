@@ -31,6 +31,7 @@ const (
 	While
 	For
 	In
+	Match
 	Return
 	True
 	False
@@ -53,6 +54,7 @@ const (
 	At        // @
 	Eq        // =
 	EqEq      // ==
+	FatArrow  // =>
 	Bang      // !
 	BangEq    // !=
 	Lt        // <
@@ -89,6 +91,7 @@ var keywords = map[string]Kind{
 	"while":    While,
 	"for":      For,
 	"in":       In,
+	"match":    Match,
 	"return":   Return,
 	"true":     True,
 	"false":    False,
@@ -118,6 +121,7 @@ var kindNames = map[Kind]string{
 	While:     "while",
 	For:       "for",
 	In:        "in",
+	Match:     "match",
 	Return:    "return",
 	True:      "true",
 	False:     "false",
@@ -138,6 +142,7 @@ var kindNames = map[Kind]string{
 	At:        "@",
 	Eq:        "=",
 	EqEq:      "==",
+	FatArrow:  "=>",
 	Bang:      "!",
 	BangEq:    "!=",
 	Lt:        "<",
@@ -366,6 +371,10 @@ func (l *Lexer) Next() (Token, error) {
 		if l.peek() == '=' {
 			l.advance()
 			return Token{Kind: EqEq, Text: "==", Pos: p}, nil
+		}
+		if l.peek() == '>' {
+			l.advance()
+			return Token{Kind: FatArrow, Text: "=>", Pos: p}, nil
 		}
 		return Token{Kind: Eq, Text: "=", Pos: p}, nil
 	case '!':

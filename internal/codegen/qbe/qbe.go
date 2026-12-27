@@ -485,6 +485,60 @@ func (e *emitter) emitStmt(st ast.Stmt) error {
 		e.curIsTerm = false
 		return nil
 
+	case *ast.MatchStmt:
+		subjType := e.cf.ExprTypes[s.Subject]
+		subjVal, err := e.emitExpr(s.Subject)
+		if err != nil {
+			return err
+		}
+		subjSlot := e.allocLocal("__match_subj", subjType, false)
+		e.emitStoreLocal(subjSlot, subjVal)
+
+		endLbl := e.lbl("match_end")
+		qt := qbeType(subjType)
+		loadOp := qbeLoadOp(subjType)
+		allTerm := len(s.Arms) > 0
+		hasWildcard := false
+
+		for _, arm := range s.Arms {
+			bodyLbl := e.lbl("match_arm")
+			nextLbl := e.lbl("match_next")
+			if arm.IsWildcard {
+				hasWildcard = true
+				e.out.WriteString(fmt.Sprintf("\tjmp %s\n", bodyLbl))
+			} else {
+				cur := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =%s %s %s\n", cur, qt, loadOp, subjSlot.addr))
+				patVal, err := e.emitExpr(arm.Pattern)
+				if err != nil {
+					return err
+				}
+				var cmp string
+				if subjType.Kind == sema.KindString {
+					cmp = e.tmp()
+					e.out.WriteString(fmt.Sprintf("\t%s =w call $orbis_str_eq(l %s, l %s)\n", cmp, cur, patVal))
+				} else {
+					cmp = e.tmp()
+					e.out.WriteString(fmt.Sprintf("\t%s =w ceq%s %s, %s\n", cmp, qt, cur, patVal))
+				}
+				e.out.WriteString(fmt.Sprintf("\tjnz %s, %s, %s\n", cmp, bodyLbl, nextLbl))
+			}
+
+			e.out.WriteString(bodyLbl + "\n")
+			e.curIsTerm = false
+			if err := e.emitBlock(arm.Body); err != nil {
+				return err
+			}
+			if !e.curIsTerm {
+				allTerm = false
+				e.out.WriteString(fmt.Sprintf("\tjmp %s\n", endLbl))
+			}
+			e.out.WriteString(nextLbl + "\n")
+		}
+		e.out.WriteString(endLbl + "\n")
+		e.curIsTerm = hasWildcard && allTerm
+		return nil
+
 	case *ast.ExprStmt:
 		_, err := e.emitExpr(s.Expr)
 		return err

@@ -542,6 +542,50 @@ func (p *Parser) parseStmt() (ast.Stmt, error) {
 		}
 		return &ast.ForRangeStmt{Var: varTok.Text, Start: startExpr, End: endExpr, Body: body, Pos: tok.Pos}, nil
 
+	case lexer.Match:
+		tok := p.advance()
+		subj, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(lexer.LBrace); err != nil {
+			return nil, err
+		}
+		var arms []ast.MatchArm
+		p.skipSemicolons()
+		for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+			armPos := p.cur().Pos
+			var arm ast.MatchArm
+			arm.Pos = armPos
+			if p.cur().Kind == lexer.Ident && p.cur().Text == "_" {
+				p.advance()
+				arm.IsWildcard = true
+			} else {
+				pat, err := p.parseExpr()
+				if err != nil {
+					return nil, err
+				}
+				arm.Pattern = pat
+			}
+			if _, err := p.expect(lexer.FatArrow); err != nil {
+				return nil, err
+			}
+			body, err := p.parseBlock()
+			if err != nil {
+				return nil, err
+			}
+			arm.Body = body
+			arms = append(arms, arm)
+			if p.cur().Kind == lexer.Comma {
+				p.advance()
+			}
+			p.skipSemicolons()
+		}
+		if _, err := p.expect(lexer.RBrace); err != nil {
+			return nil, err
+		}
+		return &ast.MatchStmt{Subject: subj, Arms: arms, Pos: tok.Pos}, nil
+
 	case lexer.Defer:
 		tok := p.advance()
 		expr, err := p.parseExpr()

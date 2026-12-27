@@ -865,6 +865,27 @@ func (c *Checker) checkStmt(st ast.Stmt) error {
 		c.popScope()
 		return err
 
+	case *ast.MatchStmt:
+		st, err := c.checkExpr(s.Subject)
+		if err != nil {
+			return err
+		}
+		for _, arm := range s.Arms {
+			if !arm.IsWildcard {
+				pt, err := c.checkExpr(arm.Pattern)
+				if err != nil {
+					return err
+				}
+				if !st.Equal(pt) && !(st.IsInteger() && pt.IsInteger()) {
+					return fmt.Errorf("%s: match pattern type %s does not match subject type %s", arm.Pos, pt, st)
+				}
+			}
+			if err := c.checkBlock(arm.Body); err != nil {
+				return err
+			}
+		}
+		return nil
+
 	case *ast.ExprStmt:
 		_, err := c.checkExpr(s.Expr)
 		return err

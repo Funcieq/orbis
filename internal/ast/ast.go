@@ -212,6 +212,23 @@ type ForRangeStmt struct {
 
 func (*ForRangeStmt) stmtNode() {}
 
+// MatchArm is a single arm of a `match` statement.
+type MatchArm struct {
+	IsWildcard bool
+	Pattern    Expr
+	Body       *Block
+	Pos        lexer.Pos
+}
+
+// MatchStmt represents `match subject { pat => { ... }, _ => { ... } }`.
+type MatchStmt struct {
+	Subject Expr
+	Arms    []MatchArm
+	Pos     lexer.Pos
+}
+
+func (*MatchStmt) stmtNode() {}
+
 // ExprStmt evaluates an expression for its side effects.
 type ExprStmt struct {
 	Expr Expr
