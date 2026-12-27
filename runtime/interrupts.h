@@ -21,5 +21,6 @@ void orbis_test_div0(void);
 uint64_t orbis_timer_ticks(void);
 uint64_t orbis_timer_uptime_ms(void);
 void orbis_timer_sleep_ms(uint64_t ms);
+void orbis_usermode_demo(void);
 
 #endif /* ORBIS_INTERRUPTS_H */

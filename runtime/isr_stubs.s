@@ -49,6 +49,7 @@ ISR_ERR   30
 ISR_NOERR 31
 ISR_NOERR 32
 ISR_NOERR 33
+ISR_NOERR 128
 
 isr_common:
     pushq %rax
@@ -108,6 +109,64 @@ orbis_load_gdt:
 orbis_load_idt:
     lidt (%rdi)
     ret
+
+.globl orbis_load_tss
+orbis_load_tss:
+    movw %di, %ax
+    ltr %ax
+    ret
+
+/* int orbis_enter_usermode(uint64_t entry_rip, uint64_t user_rsp) */
+.globl orbis_enter_usermode
+orbis_enter_usermode:
+    pushq %rbp
+    pushq %rbx
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+
+    movq %rsp, orbis_um_saved_rsp(%rip)
+
+    /* Build iretq frame for ring 3: SS, RSP, RFLAGS, CS, RIP */
+    pushq $0x1B          /* User data selector (0x18 | 3) */
+    pushq %rsi           /* User RSP */
+    pushfq
+    popq %rax
+    orq $0x200, %rax     /* Ensure IF=1 in ring 3 */
+    pushq %rax           /* RFLAGS */
+    pushq $0x23          /* User code selector (0x20 | 3) */
+    pushq %rdi           /* User RIP */
+
+    movw $0x1B, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
+    iretq
+
+.globl orbis_usermode_return
+orbis_usermode_return:
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
+    movq orbis_um_saved_rsp(%rip), %rsp
+    movl %edi, %eax
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbx
+    popq %rbp
+    ret
+
+.section .bss
+.balign 8
+orbis_um_saved_rsp:
+    .quad 0
+.section .text
 
 .globl orbis_read_cr2
 orbis_read_cr2:
