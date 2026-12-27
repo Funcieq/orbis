@@ -1,5 +1,64 @@
 module sync
 
+struct Spinlock {
+    locked: u32
+
+    @nogc
+    fn init(self): void {
+        spin_init(&self.locked)
+    }
+
+    @nogc
+    fn lock(self): void {
+        spin_lock(&self.locked)
+    }
+
+    @nogc
+    fn trylock(self): bool {
+        return spin_trylock(&self.locked)
+    }
+
+    @nogc
+    fn unlock(self): void {
+        spin_unlock(&self.locked)
+    }
+
+    @nogc
+    fn lock_irqsave(self): u64 {
+        return spin_lock_irqsave(&self.locked)
+    }
+
+    @nogc
+    fn unlock_irqrestore(self, flags: u64): void {
+        spin_unlock_irqrestore(&self.locked, flags)
+    }
+}
+
+struct Mutex {
+    locked: u32
+    owner_id: u64
+
+    @nogc
+    fn init(self): void {
+        mutex_init(self as *u64)
+    }
+
+    @nogc
+    fn lock(self): void {
+        mutex_lock(self as *u64)
+    }
+
+    @nogc
+    fn trylock(self): bool {
+        return mutex_trylock(self as *u64)
+    }
+
+    @nogc
+    fn unlock(self): void {
+        mutex_unlock(self as *u64)
+    }
+}
+
 @nogc
 @extern("orbis_spinlock_init")
 fn spin_init(lock: *u32): void
