@@ -1,0 +1,21 @@
+module sched
+
+@nogc
+@extern("orbis_sched_yield")
+fn yield(): void
+
+@nogc
+@extern("orbis_sched_current_id")
+fn current_id(): u64
+
+@nogc
+@extern("orbis_sched_task_count")
+fn task_count(): u64
+
+@nogc
+@extern("orbis_sched_switches")
+fn switches(): u64
+
+@nogc
+@extern("orbis_sched_demo")
+fn demo(): void
