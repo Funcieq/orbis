@@ -2,10 +2,12 @@ module hello
 
 import console
 import fb
+import fmt
 import gc
 import input
 import mem
 import serial
+import str
 import sys
 import time
 
@@ -45,26 +47,16 @@ fn stress_auto_gc(): void {
 }
 
 fn print_gc_stats(): void {
-    console.print("GC collections: ")
-    console.print_u64(gc.collections())
-    console.print(", live: ")
-    console.print_u64(gc.live_objects())
-    console.print(" objs (")
-    console.print_u64(gc.live_bytes())
-    console.print(" B), heap: ")
-    console.print_u64(gc.heap_bytes() / 1024)
-    console.println(" KiB")
+    console.println("GC collections: " + fmt.u64(gc.collections()) +
+        ", live: " + fmt.u64(gc.live_objects()) + " objs (" +
+        fmt.u64(gc.live_bytes()) + " B), heap: " +
+        fmt.size_kib(gc.heap_bytes()))
 }
 
-@nogc
 fn print_mem_stats(): void {
-    console.print("RAM usable: ")
-    console.print_u64(mem.total_mb())
-    console.print(" MiB, free: ")
-    console.print_u64(mem.free_mb())
-    console.print(" MiB, used: ")
-    console.print_u64(mem.used_kb())
-    console.println(" KiB")
+    console.println("RAM usable: " + fmt.size_mib(mem.total_bytes()) +
+        ", free: " + fmt.size_mib(mem.free_bytes()) +
+        ", used: " + fmt.size_kib(mem.used_bytes()))
 }
 
 @nogc
@@ -98,6 +90,10 @@ fn print_help(): void {
     console.print("  uptime  ")
     console.set_color(dim, bg)
     console.println("show milliseconds since boot")
+    console.set_color(accent, bg)
+    console.print("  echo    ")
+    console.set_color(dim, bg)
+    console.println("print text back to the console")
     console.set_color(accent, bg)
     console.print("  clear   ")
     console.set_color(dim, bg)
@@ -152,9 +148,7 @@ fn run_shell(): void {
                 print_mem_stats()
             }
             "uptime" => {
-                console.print("Uptime: ")
-                console.print_u64(time.uptime_ms())
-                console.println(" ms")
+                console.println("Uptime: " + fmt.u64(time.uptime_ms()) + " ms")
             }
             "clear" => {
                 console.clear()
@@ -169,9 +163,13 @@ fn run_shell(): void {
                 return
             }
             _ => {
-                console.set_color(warn, bg)
-                console.println("Unknown command: " + cmd)
-                console.set_color(fg, bg)
+                if str.starts_with(cmd, "echo ") {
+                    console.println(str.substr(cmd, 5, str.len(cmd) - 5))
+                } else {
+                    console.set_color(warn, bg)
+                    console.println("Unknown command: " + cmd)
+                    console.set_color(fg, bg)
+                }
             }
         }
     }
