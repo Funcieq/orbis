@@ -1,0 +1,15 @@
+module serial
+
+@nogc
+@extern("orbis_serial_write")
+fn serial_write(msg: string): void
+
+@nogc
+@extern("orbis_serial_write_u64")
+fn serial_write_u64(val: u64): void
+
+@nogc
+fn serial_writeln(msg: string): void {
+    serial_write(msg)
+    serial_write("\n")
+}
