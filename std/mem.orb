@@ -21,6 +21,10 @@ fn alloc_page(): u64
 fn free_page(phys: u64): void
 
 @nogc
+@extern("orbis_pmm_hhdm_offset")
+fn hhdm_offset(): u64
+
+@nogc
 fn total_mb(): u64 {
     return total_bytes() / (1024 * 1024)
 }

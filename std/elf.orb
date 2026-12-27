@@ -1,21 +1,184 @@
 module elf
 
-@nogc
-@extern("orbis_elf_validate")
-fn validate(data: *u8, size: u64): bool
+import mem
+import vmm
 
 @nogc
-@extern("orbis_elf_entry")
-fn entry(data: *u8, size: u64): u64
+fn rd8(base: u64, off: u64): u64 {
+    let p = (base + off) as *u8
+    return (*p) as u64
+}
 
 @nogc
-@extern("orbis_elf_load")
-fn load(data: *u8, size: u64, out_entry: *u64): bool
+fn rd16(base: u64, off: u64): u64 {
+    return rd8(base, off) | (rd8(base, off + 1) << 8)
+}
 
 @nogc
-@extern("orbis_elf_load_in")
-fn load_in(cr3_phys: u64, data: *u8, size: u64, out_entry: *u64): bool
+fn rd32(base: u64, off: u64): u64 {
+    return rd16(base, off) | (rd16(base, off + 2) << 16)
+}
 
 @nogc
-@extern("orbis_elf_unload")
-fn unload(data: *u8, size: u64): void
+fn rd64(base: u64, off: u64): u64 {
+    return rd32(base, off) | (rd32(base, off + 4) << 32)
+}
+
+@nogc
+fn zero_page(addr: u64): void {
+    var i: u64 = 0
+    while i < 4096 {
+        let p = (addr + i) as *u8;
+        *p = 0 as u8
+        i += 1
+    }
+}
+
+@nogc
+fn validate(data: *u8, size: u64): bool {
+    let base = data as u64
+    if base == 0 || size < 64 {
+        return false
+    }
+    // ELF magic: "\x7FELF" little-endian
+    if rd32(base, 0) != 0x464C457F {
+        return false
+    }
+    // ELFCLASS64 (2) and ELFDATA2LSB (1)
+    if rd8(base, 4) != 2 || rd8(base, 5) != 1 {
+        return false
+    }
+    let e_type = rd16(base, 16)
+    let e_machine = rd16(base, 18)
+    // ET_EXEC (2) or ET_DYN (3), EM_X86_64 (62)
+    if (e_type != 2 && e_type != 3) || e_machine != 62 {
+        return false
+    }
+    let e_phoff = rd64(base, 32)
+    let e_phentsize = rd16(base, 54)
+    let e_phnum = rd16(base, 56)
+    if e_phoff + e_phnum * e_phentsize > size {
+        return false
+    }
+    return true
+}
+
+@nogc
+fn entry(data: *u8, size: u64): u64 {
+    if !validate(data, size) {
+        return 0
+    }
+    return rd64(data as u64, 24)
+}
+
+@nogc
+fn load_in(cr3_phys: u64, data: *u8, size: u64, out_entry: *u64): bool {
+    if !validate(data, size) || (out_entry as u64) == 0 || cr3_phys == 0 {
+        return false
+    }
+    let base = data as u64
+    let e_entry = rd64(base, 24)
+    let e_phoff = rd64(base, 32)
+    let e_phentsize = rd16(base, 54)
+    let e_phnum = rd16(base, 56)
+    let hhdm = mem.hhdm_offset()
+    let user_max: u64 = 0x0000800000000000
+    let page_mask: u64 = 0xFFFFFFFFFFFFF000
+
+    var i: u64 = 0
+    while i < e_phnum {
+        let ph = base + e_phoff + i * e_phentsize
+        let p_type = rd32(ph, 0)
+        let p_offset = rd64(ph, 8)
+        let p_vaddr = rd64(ph, 16)
+        let p_filesz = rd64(ph, 32)
+        let p_memsz = rd64(ph, 40)
+
+        // PT_LOAD == 1
+        if p_type == 1 && p_memsz != 0 {
+            if p_offset + p_filesz > size {
+                return false
+            }
+            if p_vaddr >= user_max || p_vaddr + p_memsz > user_max {
+                return false
+            }
+
+            let page_start = p_vaddr & page_mask
+            let page_end = (p_vaddr + p_memsz + 4095) & page_mask
+
+            var va = page_start
+            while va < page_end {
+                var phys = vmm.virt_to_phys_in(cr3_phys, va)
+                if phys == 0 {
+                    phys = mem.alloc_page()
+                    if phys == 0 {
+                        return false
+                    }
+                    if !vmm.map_in(cr3_phys, va, phys, vmm.flag_user() | vmm.flag_write()) {
+                        mem.free_page(phys)
+                        return false
+                    }
+                    zero_page(phys + hhdm)
+                }
+                va += 4096
+            }
+
+            var off: u64 = 0
+            while off < p_filesz {
+                let dst_phys = vmm.virt_to_phys_in(cr3_phys, p_vaddr + off)
+                if dst_phys == 0 {
+                    return false
+                }
+                let src_p = (base + p_offset + off) as *u8
+                let dst_p = (dst_phys + hhdm) as *u8;
+                *dst_p = *src_p
+                off += 1
+            }
+        }
+        i += 1
+    }
+
+    *out_entry = e_entry
+    return true
+}
+
+@nogc
+fn load(data: *u8, size: u64, out_entry: *u64): bool {
+    return load_in(vmm.cr3(), data, size, out_entry)
+}
+
+@nogc
+fn unload(data: *u8, size: u64): void {
+    if !validate(data, size) {
+        return
+    }
+    let base = data as u64
+    let e_phoff = rd64(base, 32)
+    let e_phentsize = rd16(base, 54)
+    let e_phnum = rd16(base, 56)
+    let user_max: u64 = 0x0000800000000000
+    let page_mask: u64 = 0xFFFFFFFFFFFFF000
+
+    var i: u64 = 0
+    while i < e_phnum {
+        let ph = base + e_phoff + i * e_phentsize
+        let p_type = rd32(ph, 0)
+        let p_vaddr = rd64(ph, 16)
+        let p_memsz = rd64(ph, 40)
+
+        if p_type == 1 && p_memsz != 0 && p_vaddr < user_max && p_vaddr + p_memsz <= user_max {
+            let page_start = p_vaddr & page_mask
+            let page_end = (p_vaddr + p_memsz + 4095) & page_mask
+            var va = page_start
+            while va < page_end {
+                let phys = vmm.virt_to_phys(va)
+                if phys != 0 {
+                    vmm.unmap(va)
+                    mem.free_page(phys)
+                }
+                va += 4096
+            }
+        }
+        i += 1
+    }
+}
