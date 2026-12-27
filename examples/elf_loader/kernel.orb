@@ -1,6 +1,9 @@
 module elf_loader_demo
 
 import console
+import elf
+import fmt
+import mod
 import process
 import serial
 import sys
@@ -24,6 +27,19 @@ fn kmain(): void {
     console.init()
     console.println("Orbis ELF64 Loader Demo")
     serial.writeln("Orbis ELF64 Loader Demo booting...")
+
+    if mod.count() > 0 {
+        match elf.inspect(mod.addr(0), mod.size(0)) {
+            Ok(img) => {
+                console.println("ELF64: entry={fmt.hex64(img.entry)} segs={img.segments} pages={img.pages} bytes={img.load_bytes}")
+                serial.writeln("ELF64 INFO: entry={fmt.hex64(img.entry)} segs={img.segments} pages={img.pages} bytes={img.load_bytes}")
+            }
+            Err(msg) => {
+                console.println("Inspect error: {msg}")
+                serial.writeln("ELF64 INSPECT FAIL: {msg}")
+            }
+        }
+    }
 
     match process.run_module(0) {
         Ok(rc) => {
