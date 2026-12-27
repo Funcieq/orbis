@@ -843,6 +843,67 @@ func (p *Parser) parsePostfix() (ast.Expr, error) {
 	}
 }
 
+func parseInterpString(raw string, startPos lexer.Pos) (ast.Expr, error) {
+	var parts []ast.Expr
+	var lit strings.Builder
+	flushLit := func() {
+		if lit.Len() > 0 {
+			parts = append(parts, &ast.StringLit{Value: lit.String(), Pos: startPos})
+			lit.Reset()
+		}
+	}
+
+	i := 0
+	for i < len(raw) {
+		ch := raw[i]
+		if ch == '{' {
+			flushLit()
+			i++
+			depth := 1
+			exprStart := i
+			for i < len(raw) && depth > 0 {
+				if raw[i] == '{' {
+					depth++
+				} else if raw[i] == '}' {
+					depth--
+				}
+				if depth > 0 {
+					i++
+				}
+			}
+			if depth != 0 {
+				return nil, fmt.Errorf("%s: unterminated '{' in interpolated string", startPos)
+			}
+			exprSrc := strings.TrimSpace(raw[exprStart:i])
+			if exprSrc == "" {
+				return nil, fmt.Errorf("%s: empty interpolation expression '{}'", startPos)
+			}
+			toks, err := lexer.Tokenize(exprSrc)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", startPos, err)
+			}
+			sub := &Parser{tokens: toks}
+			ex, err := sub.parseExpr()
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", startPos, err)
+			}
+			if sub.cur().Kind != lexer.EOF {
+				return nil, fmt.Errorf("%s: unexpected token %s in interpolation", startPos, sub.cur().Kind)
+			}
+			parts = append(parts, ex)
+			i++ // skip '}'
+			continue
+		}
+		lit.WriteByte(ch)
+		i++
+	}
+	flushLit()
+	if len(parts) == 1 {
+		return parts[0], nil
+	}
+	return &ast.InterpExpr{Parts: parts, Pos: startPos}, nil
+}
+
 func (p *Parser) parsePrimary() (ast.Expr, error) {
 	t := p.cur()
 	switch t.Kind {
@@ -856,7 +917,10 @@ func (p *Parser) parsePrimary() (ast.Expr, error) {
 		return &ast.IntLit{Value: v, Pos: t.Pos}, nil
 	case lexer.String:
 		p.advance()
-		return &ast.StringLit{Value: t.Text, Pos: t.Pos}, nil
+		if !strings.ContainsRune(t.Text, '{') {
+			return &ast.StringLit{Value: t.Text, Pos: t.Pos}, nil
+		}
+		return parseInterpString(t.Text, t.Pos)
 	case lexer.True:
 		p.advance()
 		return &ast.BoolLit{Value: true, Pos: t.Pos}, nil

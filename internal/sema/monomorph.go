@@ -171,6 +171,12 @@ func cloneExpr(expr ast.Expr, subst map[string]*ast.TypeRef) ast.Expr {
 		return &ast.IntLit{Value: e.Value, Pos: e.Pos}
 	case *ast.StringLit:
 		return &ast.StringLit{Value: e.Value, Pos: e.Pos}
+	case *ast.InterpExpr:
+		parts := make([]ast.Expr, len(e.Parts))
+		for i, p := range e.Parts {
+			parts[i] = cloneExpr(p, subst)
+		}
+		return &ast.InterpExpr{Parts: parts, Pos: e.Pos}
 	case *ast.BoolLit:
 		return &ast.BoolLit{Value: e.Value, Pos: e.Pos}
 	case *ast.NullLit:

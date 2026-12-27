@@ -1058,6 +1058,20 @@ func (c *Checker) checkExprInner(expr ast.Expr) (*Type, error) {
 		return I32Type, nil
 	case *ast.StringLit:
 		return StringType, nil
+	case *ast.InterpExpr:
+		if c.curFunc.IsNoGC {
+			return nil, fmt.Errorf("%s: cannot use string interpolation inside @nogc function %q", e.Pos, c.curFunc.Decl.Name)
+		}
+		for _, part := range e.Parts {
+			pt, err := c.checkExpr(part)
+			if err != nil {
+				return nil, err
+			}
+			if pt.Kind != KindString && !pt.IsInteger() && pt.Kind != KindBool {
+				return nil, fmt.Errorf("%s: cannot interpolate type %s into string", part.GetPos(), pt)
+			}
+		}
+		return StringType, nil
 	case *ast.BoolLit:
 		return BoolType, nil
 	case *ast.NullLit:

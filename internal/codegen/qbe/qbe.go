@@ -195,6 +195,10 @@ func (e *emitter) countGCSlots(fn *sema.FuncInfo) int {
 			walkExpr(x.Object)
 			walkExpr(x.Start)
 			walkExpr(x.End)
+		case *ast.InterpExpr:
+			for _, p := range x.Parts {
+				walkExpr(p)
+			}
 		case *ast.ArrayLit:
 			for _, el := range x.Elems {
 				walkExpr(el)
@@ -1003,6 +1007,56 @@ func (e *emitter) emitExpr(expr ast.Expr) (string, error) {
 		return "0", nil
 	case *ast.StringLit:
 		return e.internString(ex.Value), nil
+	case *ast.InterpExpr:
+		var acc string
+		for i, part := range ex.Parts {
+			pt := e.cf.ExprTypes[part]
+			v, err := e.emitExpr(part)
+			if err != nil {
+				return "", err
+			}
+			var strVal string
+			switch {
+			case pt.Kind == sema.KindString:
+				strVal = v
+			case pt.IsInteger():
+				v64 := v
+				if qbeType(pt) == "w" {
+					v64 = e.tmp()
+					if pt.Signed {
+						e.out.WriteString(fmt.Sprintf("\t%s =l extsw %s\n", v64, v))
+					} else {
+						e.out.WriteString(fmt.Sprintf("\t%s =l extuw %s\n", v64, v))
+					}
+				}
+				strVal = e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =l call $orbis_str_from_u64(l %s)\n", strVal, v64))
+			case pt.Kind == sema.KindBool:
+				tLbl := e.lbl("bool_true")
+				fLbl := e.lbl("bool_false")
+				endLbl := e.lbl("bool_end")
+				slot := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =l alloc8 8\n", slot))
+				e.out.WriteString(fmt.Sprintf("\tjnz %s, %s, %s\n", v, tLbl, fLbl))
+				e.out.WriteString(tLbl + "\n")
+				e.out.WriteString(fmt.Sprintf("\tstorel %s, %s\n", e.internString("true"), slot))
+				e.out.WriteString(fmt.Sprintf("\tjmp %s\n", endLbl))
+				e.out.WriteString(fLbl + "\n")
+				e.out.WriteString(fmt.Sprintf("\tstorel %s, %s\n", e.internString("false"), slot))
+				e.out.WriteString(fmt.Sprintf("\tjmp %s\n", endLbl))
+				e.out.WriteString(endLbl + "\n")
+				strVal = e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =l loadl %s\n", strVal, slot))
+			}
+			if i == 0 {
+				acc = strVal
+			} else {
+				next := e.tmp()
+				e.out.WriteString(fmt.Sprintf("\t%s =l call $orbis_str_concat(l %s, l %s)\n", next, acc, strVal))
+				acc = next
+			}
+		}
+		return acc, nil
 	case *ast.Ident:
 		slot := e.locals[ex.Name]
 		t := e.tmp()

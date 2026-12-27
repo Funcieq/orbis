@@ -286,6 +286,15 @@ type StringLit struct {
 func (*StringLit) exprNode()          {}
 func (e *StringLit) GetPos() lexer.Pos { return e.Pos }
 
+// InterpExpr is an interpolated string literal such as `"RAM: {mb} MiB"`.
+type InterpExpr struct {
+	Parts []Expr
+	Pos   lexer.Pos
+}
+
+func (*InterpExpr) exprNode()          {}
+func (e *InterpExpr) GetPos() lexer.Pos { return e.Pos }
+
 // BoolLit is a boolean literal.
 type BoolLit struct {
 	Value bool
