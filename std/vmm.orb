@@ -1,16 +1,74 @@
 module vmm
 
+struct AddressSpace {
+    cr3: u64
+
+    @nogc
+    fn init(self): bool {
+        self.cr3 = create_space()
+        return self.cr3 != 0
+    }
+
+    @nogc
+    fn valid(self): bool {
+        return self.cr3 != 0
+    }
+
+    @nogc
+    fn activate(self): void {
+        switch_space(self.cr3)
+    }
+
+    @nogc
+    fn map(self, virt: u64, phys: u64, flags: u64): bool {
+        return map_in(self.cr3, virt, phys, flags)
+    }
+
+    @nogc
+    fn virt_to_phys(self, virt: u64): u64 {
+        return virt_to_phys_in(self.cr3, virt)
+    }
+
+    @nogc
+    fn destroy(self): void {
+        if self.cr3 != 0 {
+            destroy_space(self.cr3)
+            self.cr3 = 0
+        }
+    }
+}
+
 @nogc
 @extern("orbis_vmm_cr3")
 fn cr3(): u64
+
+@nogc
+@extern("orbis_vmm_active_cr3")
+fn active_cr3(): u64
 
 @nogc
 @extern("orbis_vmm_levels")
 fn levels(): u64
 
 @nogc
+@extern("orbis_vmm_create_space")
+fn create_space(): u64
+
+@nogc
+@extern("orbis_vmm_switch")
+fn switch_space(cr3_phys: u64): void
+
+@nogc
+@extern("orbis_vmm_destroy_space")
+fn destroy_space(cr3_phys: u64): void
+
+@nogc
 @extern("orbis_vmm_map")
 fn map(virt: u64, phys: u64, flags: u64): bool
+
+@nogc
+@extern("orbis_vmm_map_in")
+fn map_in(cr3_phys: u64, virt: u64, phys: u64, flags: u64): bool
 
 @nogc
 @extern("orbis_vmm_unmap")
@@ -19,6 +77,10 @@ fn unmap(virt: u64): void
 @nogc
 @extern("orbis_vmm_virt_to_phys")
 fn virt_to_phys(virt: u64): u64
+
+@nogc
+@extern("orbis_vmm_virt_to_phys_in")
+fn virt_to_phys_in(cr3_phys: u64, virt: u64): u64
 
 @nogc
 fn flag_write(): u64 {

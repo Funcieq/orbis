@@ -11,29 +11,37 @@ fn run_bytes(data: *u8, size: u64): Result<i32, string> {
         return Err("invalid ELF64 x86_64 image")
     }
 
+    var space: AddressSpace
+    if !space.init() {
+        return Err("out of memory for address space")
+    }
+
     var entry_addr: u64 = 0
-    if !elf.load(data, size, &entry_addr) {
+    if !elf.load_in(space.cr3, data, size, &entry_addr) {
+        space.destroy()
         return Err("failed to map ELF64 segments")
     }
 
     let stack_phys = mem.alloc_page()
     if stack_phys == 0 {
-        elf.unload(data, size)
+        space.destroy()
         return Err("out of memory for user stack")
     }
 
     let stack_va: u64 = 0x0000000000800000
-    if !vmm.map(stack_va, stack_phys, vmm.flag_write() | vmm.flag_user()) {
+    if !space.map(stack_va, stack_phys, vmm.flag_write() | vmm.flag_user()) {
         mem.free_page(stack_phys)
-        elf.unload(data, size)
+        space.destroy()
         return Err("failed to map user stack")
     }
 
+    let prev_cr3 = vmm.active_cr3()
+    space.activate()
     let rc = sys.enter_usermode(entry_addr, stack_va + 4096)
+    vmm.switch_space(prev_cr3)
 
-    vmm.unmap(stack_va)
-    mem.free_page(stack_phys)
-    elf.unload(data, size)
+    // Destroys lower-half page tables AND frees every mapped user page (code + stack).
+    space.destroy()
 
     return Ok(rc)
 }
