@@ -14,11 +14,11 @@ fn count(): u64
 
 @nogc
 @extern("orbis_kthread_exit")
-fn exit(code: u64): void
+fn exit(code: i64): void
 
 @nogc
 @extern("orbis_kthread_join")
-fn join(id: u64, out_code: *u64): bool
+fn join(id: u64, out_code: *i64): bool
 
 @nogc
 @extern("orbis_kthread_sleep_ms")
