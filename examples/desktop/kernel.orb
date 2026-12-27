@@ -41,17 +41,17 @@ fn draw_chrome(): void {
     let emerald = fb.rgb(74, 222, 128)
     let slate = fb.rgb(30, 41, 59)
 
-    // Top accent rule & header bar
+    // Top accent rule & header bar aligned with console PAD_Y=16, GLYPH_H=16, LINE_H=20
     fb.fill_rect(0, 0, w, 3, accent)
-    fb.fill_rect(0, 3, w, 26, bar_bg)
+    fb.fill_rect(0, 3, w, 40, bar_bg)
     // Bottom subtle rule
     if h > 6 {
         fb.fill_rect(0, h - 4, w, 4, slate)
     }
-    // Small colored corner emblem
-    fb.fill_rect(w - 64, 11, 10, 10, accent)
-    fb.fill_rect(w - 48, 11, 10, 10, emerald)
-    fb.fill_rect(w - 32, 11, 10, 10, fb.rgb(250, 204, 21))
+    // Small colored corner emblem vertically centered with row 0 text (center y=24)
+    fb.fill_rect(w - 64, 19, 10, 10, accent)
+    fb.fill_rect(w - 48, 19, 10, 10, emerald)
+    fb.fill_rect(w - 32, 19, 10, 10, fb.rgb(250, 204, 21))
 }
 
 fn draw_bar(x: u32, y: u32, w: u32, h: u32, used: u64, total: u64, color: u32): void {
@@ -82,7 +82,7 @@ fn show_banner(): void {
     draw_chrome()
 
     console.set_color(accent, bar_bg)
-    console.println(" NovaOS 1.0  |  Powered by Orbis Toolkit (QBE + Limine + Pure-Orbis Drivers)")
+    console.println("NovaOS 1.0  |  Powered by Orbis Toolkit (QBE + Limine + Pure-Orbis Drivers)")
     console.set_color(fg, bg)
     console.println("")
 
@@ -161,20 +161,20 @@ fn show_sysmon(): void {
     console.clear()
     draw_chrome()
     console.set_color(accent, fb.rgb(15, 23, 42))
-    console.println(" NovaOS System Monitor  |  {format_date()}  |  Uptime {time.uptime_ms()} ms")
+    console.println("NovaOS System Monitor  |  {format_date()}  |  Uptime {time.uptime_ms()} ms")
     console.set_color(fg, bg)
     console.println("")
 
     let ram_used = mem.used_bytes()
     let ram_total = mem.total_bytes()
     console.println("  Physical RAM : {fmt.size_kib(ram_used)} / {fmt.size_mib(ram_total)}")
-    draw_bar(24, 68, 320, 12, ram_used, ram_total, emerald)
+    draw_bar(38, 79, 320, 12, ram_used, ram_total, emerald)
     console.println("")
 
     let gc_live = gc.live_bytes()
     let gc_heap = gc.heap_bytes()
     console.println("  GC Heap      : {gc_live} B live / {fmt.size_kib(gc_heap)} ({gc.collections()} collections)")
-    draw_bar(24, 100, 320, 12, gc_live, gc_heap, accent)
+    draw_bar(38, 119, 320, 12, gc_live, gc_heap, accent)
     console.println("")
 
     console.set_color(amber, bg)
